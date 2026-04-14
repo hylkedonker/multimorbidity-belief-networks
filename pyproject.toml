@@ -1,0 +1,39 @@
+[project]
+name = "multimorbidity"
+version = "0.1.0"
+description = "Language processing tools for project integrated multimorbidity care"
+authors = [
+    {name = "Hylke Donker", email = "h.c.donker@umcg.nl"}
+]
+license = {text = "MIT"}
+readme = "README.md"
+requires-python = ">=3.13,<4.0"
+dependencies = [
+    "langextract (>=1.0.9)",
+    "scikit-learn (==1.7.2)",
+    "statkit (>=1.0.3,<2.0.0)",
+    "openpyxl (>=3.1.5,<4.0.0)",
+    "clinbin @ git+https://gitlab.com/hylkedonker/clinbin.git",
+    "jax (>=0.8.1,<0.9.0)",
+    "einops (>=0.8.1,<0.9.0)",
+    "flax (>=0.12.1,<0.13.0)",
+    "jaxtyping (>=0.3.3,<0.4.0)",
+    "pingouin (>=0.5.5,<0.6.0)",
+    "geopandas (>=1.1.1,<2.0.0)",
+    "contextily (>=1.4.0,<2.0.0)",
+    "adjusttext (>=1.3.0,<2.0.0)",
+    "lifelines (>=0.30.0,<0.31.0)",
+    "tableone (>=0.9.5,<0.10.0)",
+    "icd-mappings (>=0.4.0,<0.5.0)",
+    "python-docx (>=1.2.0,<2.0.0)",
+    "rapidfuzz (>=3.14.3,<4.0.0)",
+    "python-dotenv (>=1.2.1,<2.0.0)",
+    "arviz (>=0.23.1,<0.24.0)",
+    "ipykernel (>=7.2.0,<8.0.0)",
+    "jupyterlab (>=4.5.6,<5.0.0)",
+]
+
+
+[build-system]
+requires = ["poetry-core>=2.0.0,<3.0.0"]
+build-backend = "poetry.core.masonry.api"

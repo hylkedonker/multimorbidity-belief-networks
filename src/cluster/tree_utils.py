@@ -65,6 +65,23 @@ def default_init_pytree(key, template: PyTree, dtype=float) -> PyTree:
     )
 
 
+def subset_patients(key, pytree: PyTree, n_samples: int) -> PyTree:
+    """Keep a random subset of patients along the leading axis.
+
+    Args:
+        key: JAX PRNG key.
+        pytree: Dataset with a shared leading (patient) axis on every leaf.
+        n_samples: Number of patients to keep.
+
+    Returns:
+        A pytree with `n_samples` rows per leaf.
+    """
+    n_patients = tree_len(pytree)
+    assert n_samples <= n_patients, (n_samples, n_patients)
+    indices = random.permutation(key, n_patients)[:n_samples]
+    return tree.map(lambda x: x[indices], pytree)
+
+
 def pytree_holdout_split(
     key, pytree: PyTree, test_size: float = 0.5
 ) -> tuple[PyTree, PyTree]:

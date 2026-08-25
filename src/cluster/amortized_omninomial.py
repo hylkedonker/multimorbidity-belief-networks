@@ -229,7 +229,7 @@ class BottomWeightLayer(nnx.Module):
 
         # p[w(f,k)] = Dirichlet[η(f,k)].
         if isinstance(η, (float, tuple)):
-            self.η = tree_full_like(w_template, jnp.array(η))
+            self.η = nnx.data(tree_full_like(w_template, jnp.array(η)))
         else:
             self.η = nnx.data(η)
 

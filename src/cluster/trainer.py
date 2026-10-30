@@ -24,9 +24,11 @@ from utils import (
 
 
 class FixedParameters(nnx.Module):
+    """Per-patient logits of `q(h)`, initialized at zero."""
+
     def __init__(self, m_samples: int, d_out: int, rngs: nnx.Rngs):
-        initializer = nnx.initializers.truncated_normal()
-        self.logits = nnx.Param(initializer(rngs.params(), shape=(m_samples, d_out)))
+        del rngs
+        self.logits = nnx.Param(jnp.zeros((m_samples, d_out)))
 
     def __call__(self, x):
         return self.logits

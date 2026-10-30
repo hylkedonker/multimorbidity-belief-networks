@@ -24,7 +24,7 @@ from utils import (
 
 
 class FixedParameters(nnx.Module):
-    """Per-patient responsibility logits, initialized at the uniform vector."""
+    """Per-patient logits of `q(h)`, initialized at zero."""
 
     def __init__(self, m_samples: int, d_out: int, rngs: nnx.Rngs):
         del rngs

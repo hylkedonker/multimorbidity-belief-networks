@@ -481,37 +481,20 @@ class AmortizedOmninomialBelief(nnx.Module):
         config = {"η": η_1, "dataset_size": dataset_size, "rngs": rngs}
         self.bottom_layer = BottomWeightLayer(K_1, x_template=x_template, **config)
 
-    def _membership_concentration(self, logits, n_obs):
-        """Pin `α` to the prior plus the patient's observation count.
-
-        Args:
-            logits: Unconstrained class logits of shape `(m, K)`.
-            n_obs: Observation count per patient, shape `(m, 1)`.
-
-        Returns:
-            Dirichlet concentration of shape `(m, K)`. Its total is `a_0 + N`,
-            with `a_0 = e_0 / f_0`.
-        """
-        a_0 = self.e_0 / self.f_0
-        k_bottom = logits.shape[-1]
-        return (a_0 / k_bottom) + n_obs * softmax(logits, axis=-1)
-
     def _amortize(self, x) -> list:
-        """Run the inference network and pin the bottom-layer concentration.
-
-        The network emits responsibility logits. The bottom layer converts them
-        to `α = a_0 / K + N softmax(ℓ)`, which is the stationary total
-        concentration of the ELBO.
-        """
+        """Run inference network."""
         # The neural net needs a matrix instead of a PyTree: concatenate leafs to form
         # features.
         x_flat = tree.reduce_associative(lambda *x: jnp.concatenate(x, axis=1), x)
         local_logits = self.amortiser(x_flat)
         cut_indices = np.cumsum(self.hidden_layers[:-1])
         logits_per_layer = jnp.split(local_logits, cut_indices, axis=1)
+        # q(h) = Dir(α), α = a_0/K + N softmax(logits), so α_0 = a_0 + N.
         n_obs = jnp.sum(x_flat, axis=-1, keepdims=True)
-        alpha_bottom = self._membership_concentration(logits_per_layer[-1], n_obs)
-        logits_per_layer[-1] = jnp.log(alpha_bottom)
+        logits = logits_per_layer[-1]
+        a_0 = self.e_0 / self.f_0
+        alpha = a_0 / logits.shape[-1] + n_obs * softmax(logits, axis=-1)
+        logits_per_layer[-1] = jnp.log(alpha)
         return logits_per_layer
 
     def transform(self, x: PyTree):

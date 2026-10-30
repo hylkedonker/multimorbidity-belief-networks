@@ -1,7 +1,9 @@
-"""Fit StepMix Bernoulli LCA on the same 1,000-patient hold-out split as `6_flat.py`.
+"""Fit StepMix Bernoulli LCA on the same 10,000-patient hold-out split as `6_flat.py`.
 
-Train on `X_train_A` and evaluate perplexity on `X_train_B` using class membership
-from the training split only (`predict_proba` on `df_train_berno_a`).
+Train on `X_train_A` and evaluate patient-profile perplexity on `X_train_B` using
+class responsibilities `γ_ik = p(z_i = k | X_i^A, θ̂)` from the training split only:
+
+    p_LCA(X_i^B | X_i^A, θ̂) = Σ_k γ_ik Π_{f ∈ B_i} ŵ_{kf, x_if^B}.
 
 Example:
     python3 5_lca.py --seed=42
@@ -14,14 +16,16 @@ import jax
 jax.config.update("jax_enable_x64", True)
 
 from absl import app, flags, logging
+from jax import tree
+import jax.numpy as jnp
+from jax.scipy.special import logsumexp
 import numpy as np
 import pandas as pd
 from stepmix.stepmix import StepMix
 
-from metrics import tree_perplexity
 from trainer import load_train_holdout_subset
-from tree_utils import tree_len
-from utils import dataframe_to_pytree, pytree_to_dataframe
+from tree_utils import sum_leaves, tree_len
+from utils import pytree_to_dataframe
 
 
 FLAGS = flags.FLAGS
@@ -31,7 +35,7 @@ flags.DEFINE_string(
     "Path to the dataset directory.",
 )
 flags.DEFINE_integer("seed", 42, "Random seed (must match `6_flat.py`).")
-flags.DEFINE_integer("n_samples", 1_000, "Number of patients to keep.")
+flags.DEFINE_integer("n_samples", 10_000, "Number of patients to keep.")
 flags.DEFINE_integer("n_components", 6, "Number of latent classes.")
 flags.DEFINE_float("test_size", 0.5, "Hold-out fraction of each patient's observations.")
 flags.DEFINE_integer("n_init", 10, "Number of StepMix initializations.")
@@ -52,23 +56,27 @@ def counts_to_bernoulli_nan(df: pd.DataFrame) -> pd.DataFrame:
     return present.where(~is_missing, np.nan)
 
 
-def presence_probs_to_pytree(p_present: pd.DataFrame, columns: pd.MultiIndex) -> dict:
-    """Turn P(present) into two-category probability leaves matching `columns`.
+def lca_profile_perplexity(x, gamma, w_present):
+    """Patient-profile perplexity `exp(-Σ_i ln Σ_k γ_ik Π_f w_{kf, x_if} / N)`.
 
     Args:
-        p_present: Presence probabilities, one column per condition.
-        columns: Two-level columns of the count dataframe (`condition`, `0`/`1`).
+        x: Count pytree with `(m, 2)` leaves (`0` absent, `1` present).
+        gamma: Class responsibilities `p(z_i = k | X_i^A)` of shape `(m, K)`.
+        w_present: Class-conditional presence probabilities of shape `(K, F)`.
 
     Returns:
-        Nested dict of `(n_patients, 2)` probability arrays.
+        Dataset perplexity over all observed tokens in `x`.
     """
-    p_present = p_present.clip(1e-15, 1.0 - 1e-15)
-    p_absent = 1.0 - p_present
-    df_probs = pd.concat({"0": p_absent, "1": p_present}, axis="columns")
-    df_probs = df_probs.swaplevel(0, 1, axis="columns")
-    df_probs = df_probs.reindex(columns=columns)
-    pytree, _schema = dataframe_to_pytree(df_probs)
-    return pytree
+    w_present = jnp.clip(w_present, 1e-15, 1.0 - 1e-15)
+    log_w = jnp.stack([jnp.log(1.0 - w_present), jnp.log(w_present)], axis=-1)
+    leaves = tree.leaves(x)
+    class_log_lik = sum(
+        xj @ log_w[:, f, :].T for f, xj in enumerate(leaves)
+    )
+    log_gamma = jnp.where(gamma > 0, jnp.log(gamma), -jnp.inf)
+    profile_log_lik = logsumexp(log_gamma + class_log_lik, axis=-1)
+    n_total = sum_leaves(tree.map(jnp.sum, x))
+    return jnp.exp(-jnp.sum(profile_log_lik) / n_total)
 
 
 def main(_):
@@ -99,25 +107,19 @@ def main(_):
     )
     latent_class_analysis.fit(df_train_berno_a)
 
-    h_lca_a = latent_class_analysis.predict_proba(df_train_berno_a)
+    gamma_a = jnp.asarray(latent_class_analysis.predict_proba(df_train_berno_a))
     w_lca = latent_class_analysis.get_mm_df()
     w_lca = w_lca.loc["binary_nan", "pis"].transpose()
-    w_lca = w_lca[df_train_berno_a.columns]
-    p_train_a_lca = pd.DataFrame(
-        h_lca_a @ w_lca.to_numpy(),
-        columns=w_lca.columns,
-        index=df_train_berno_a.index,
-    )
+    w_present = jnp.asarray(w_lca[df_train_berno_a.columns].to_numpy())
 
-    probs = presence_probs_to_pytree(p_train_a_lca, df_train_a.columns)
-    pp_train = tree_perplexity(x_train_a, probs)
-    pp_holdout = tree_perplexity(x_train_b, probs)
-    mean_max_p = h_lca_a.max(axis=-1).mean()
-    entropy = (-h_lca_a * np.log(h_lca_a + 1e-15)).sum(axis=-1).mean()
+    pp_train = lca_profile_perplexity(x_train_a, gamma_a, w_present)
+    pp_holdout = lca_profile_perplexity(x_train_b, gamma_a, w_present)
+    mean_max_p = gamma_a.max(axis=-1).mean()
+    entropy = -(gamma_a * jnp.log(gamma_a + 1e-15)).sum(axis=-1).mean()
     logging.info(
         f"StepMix LCA: train/perplexity={pp_train:.4f}; "
         f"holdout/perplexity={pp_holdout:.4f}; "
-        f"mean_max_p={mean_max_p:.3f}; H[h]={entropy:.3f}"
+        f"mean_max_p={mean_max_p:.3f}; H[γ]={entropy:.3f}"
     )
 
 

@@ -37,9 +37,6 @@ flags.DEFINE_string(
 flags.DEFINE_integer("seed", 42, "Random seed (must match `6_flat.py`).")
 flags.DEFINE_integer("n_samples", 10_000, "Number of patients to keep.")
 flags.DEFINE_integer("n_components", 6, "Number of latent classes.")
-flags.DEFINE_float("test_size", 0.5, "Hold-out fraction of each patient's observations.")
-flags.DEFINE_integer("n_init", 10, "Number of StepMix initializations.")
-flags.DEFINE_integer("max_iter", 1_000, "Maximum EM iterations per initialization.")
 
 
 def counts_to_bernoulli_nan(df: pd.DataFrame) -> pd.DataFrame:
@@ -47,16 +44,13 @@ def counts_to_bernoulli_nan(df: pd.DataFrame) -> pd.DataFrame:
 
     Args:
         df: Two-level column dataframe of present/absent counts.
-
-    Returns:
-        One column per condition: `1` if present, `0` if absent, `NaN` if held out.
     """
     present = df.xs(key="1", axis="columns", level=1)
     is_missing = df.T.groupby(level=0).sum().T == 0
     return present.where(~is_missing, np.nan)
 
 
-def lca_profile_perplexity(x, gamma, w_present):
+def lca_profile_perplexity(x, γ, w_present):
     """Patient-profile perplexity `exp(-Σ_i ln Σ_k γ_ik Π_f w_{kf, x_if} / N)`.
 
     Args:
@@ -68,13 +62,11 @@ def lca_profile_perplexity(x, gamma, w_present):
         Dataset perplexity over all observed tokens in `x`.
     """
     w_present = jnp.clip(w_present, 1e-15, 1.0 - 1e-15)
-    log_w = jnp.stack([jnp.log(1.0 - w_present), jnp.log(w_present)], axis=-1)
+    ln_w = jnp.stack([jnp.log(1.0 - w_present), jnp.log(w_present)], axis=-1)
     leaves = tree.leaves(x)
-    class_log_lik = sum(
-        xj @ log_w[:, f, :].T for f, xj in enumerate(leaves)
-    )
-    log_gamma = jnp.where(gamma > 0, jnp.log(gamma), -jnp.inf)
-    profile_log_lik = logsumexp(log_gamma + class_log_lik, axis=-1)
+    class_log_lik = sum(xj @ ln_w[:, f, :].T for f, xj in enumerate(leaves))
+    ln_γ = jnp.where(γ > 0, jnp.log(γ), -jnp.inf)
+    profile_log_lik = logsumexp(ln_γ + class_log_lik, axis=-1)
     n_total = sum_leaves(tree.map(jnp.sum, x))
     return jnp.exp(-jnp.sum(profile_log_lik) / n_total)
 
@@ -84,7 +76,7 @@ def main(_):
         Path(FLAGS.dataset),
         seed=FLAGS.seed,
         n_samples=FLAGS.n_samples,
-        test_size=FLAGS.test_size,
+        test_size=0.5,
     )
     df_train_a = pytree_to_dataframe(x_train_a, schema)
     df_train_b = pytree_to_dataframe(x_train_b, schema)
@@ -102,8 +94,8 @@ def main(_):
         measurement="bernoulli_nan",
         verbose=1,
         random_state=FLAGS.seed,
-        n_init=FLAGS.n_init,
-        max_iter=FLAGS.max_iter,
+        n_init=1,  # Similar to omninomial belief network.
+        max_iter=1_000,
     )
     latent_class_analysis.fit(df_train_berno_a)
 

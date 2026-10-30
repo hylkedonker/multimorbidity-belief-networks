@@ -29,7 +29,7 @@ from trainer import (
     load_train_holdout_subset,
     train_teacher,
 )
-from tree_utils import sum_leaves, tree_len
+from tree_utils import sample_dirichlet_pytree, sum_leaves, tree_len
 
 
 FLAGS = flags.FLAGS
@@ -60,21 +60,14 @@ def _sample_posterior(key, model, x_train_a, n_samples: int):
     betas = betas.get_value()
 
     key_h, key_w = random.split(key)
-    h_samples = random.dirichlet(key_h, alpha, shape=(n_samples, alpha.shape[0]))
-    leaves, treedef = tree.flatten(betas)
-    w_keys = random.split(key_w, len(leaves))
-    w_samples = tree.unflatten(
-        treedef,
-        [
-            random.dirichlet(k, b, shape=(n_samples, b.shape[0]))
-            for k, b in zip(w_keys, leaves)
-        ],
-    )
+    h_samples = random.dirichlet(key_h, alpha, shape=(n_samples, len(alpha)))
+    w_samples = sample_dirichlet_pytree(key_w, betas, n_samples)
     return h_samples, w_samples
 
 
 def _profile_log_likelihood(x, h, w):
     """Per-patient log-likelihood `ln Π_f (h_i w_f)_{x_if}` for one draw `(h, w)`."""
+
     def channel_log_lik(xj, wj):
         log_probs = jnp.log(h @ wj)
         log_probs = jnp.where(jnp.isneginf(log_probs) & (xj == 0.0), 0.0, log_probs)
@@ -85,10 +78,11 @@ def _profile_log_likelihood(x, h, w):
 
 def predictive_perplexity(x, h_samples, w_samples):
     """Posterior predictive perplexity `exp(-Σ_i ln (1/S Σ_s L_i^{(s)}) / N)`."""
+    S = len(h_samples)
     log_lik_draws = vmap(lambda h, w: _profile_log_likelihood(x, h, w))(
         h_samples, w_samples
     )
-    log_pred = logsumexp(log_lik_draws, axis=0) - jnp.log(h_samples.shape[0])
+    log_pred = logsumexp(log_lik_draws, axis=0) - jnp.log(S)
     n_total = sum_leaves(tree.map(jnp.sum, x))
     return jnp.exp(-jnp.sum(log_pred) / n_total)
 

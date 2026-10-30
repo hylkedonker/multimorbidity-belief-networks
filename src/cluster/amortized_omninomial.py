@@ -237,8 +237,9 @@ class BottomWeightLayer(nnx.Module):
         vals, treedef = tree.flatten(w_template)
         keys = random.split(rngs.params(), num=len(vals))
         key_tree = tree.unflatten(treedef, keys)
-        scale = 100.0  # Variance of 1/100 around prior mean.
-        beta = tree.map(lambda k, e: random.dirichlet(k, scale * e), key_tree, self.η)
+        # Mean direction from the prior, total concentration `m / K`.
+        conc = self.dataset_size / self.n_components
+        beta = tree.map(lambda k, e: conc * random.dirichlet(k, e), key_tree, self.η)
         self.ln_beta: PyTree[Float[Array, "g ..."]] = nnx.Param(
             # Wrap in State to make immutable pytree for nnx.grad.
             nnx.State(tree.map(lambda x: jnp.log(x), beta))
@@ -480,6 +481,11 @@ class AmortizedOmninomialBelief(nnx.Module):
         config = {"η": η_1, "dataset_size": dataset_size, "rngs": rngs}
         self.bottom_layer = BottomWeightLayer(K_1, x_template=x_template, **config)
 
+    def _h_conc(self, logits, n_obs):
+        """`α` for `q(h) = Dir(α)`, with `α_0 = a_0 + N`."""
+        a_0 = self.e_0 / self.f_0
+        return a_0 / logits.shape[-1] + n_obs * softmax(logits, axis=-1)
+
     def _amortize(self, x) -> list:
         """Run inference network."""
         # The neural net needs a matrix instead of a PyTree: concatenate leafs to form
@@ -488,6 +494,8 @@ class AmortizedOmninomialBelief(nnx.Module):
         local_logits = self.amortiser(x_flat)
         cut_indices = np.cumsum(self.hidden_layers[:-1])
         logits_per_layer = jnp.split(local_logits, cut_indices, axis=1)
+        n_obs = jnp.sum(x_flat, axis=-1, keepdims=True)
+        logits_per_layer[-1] = jnp.log(self._h_conc(logits_per_layer[-1], n_obs))
         return logits_per_layer
 
     def transform(self, x: PyTree):

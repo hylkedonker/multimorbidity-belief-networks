@@ -481,6 +481,11 @@ class AmortizedOmninomialBelief(nnx.Module):
         config = {"η": η_1, "dataset_size": dataset_size, "rngs": rngs}
         self.bottom_layer = BottomWeightLayer(K_1, x_template=x_template, **config)
 
+    def _h_conc(self, logits, n_obs):
+        """`α` for `q(h) = Dir(α)`, with `α_0 = a_0 + N`."""
+        a_0 = self.e_0 / self.f_0
+        return a_0 / logits.shape[-1] + n_obs * softmax(logits, axis=-1)
+
     def _amortize(self, x) -> list:
         """Run inference network."""
         # The neural net needs a matrix instead of a PyTree: concatenate leafs to form
@@ -489,12 +494,8 @@ class AmortizedOmninomialBelief(nnx.Module):
         local_logits = self.amortiser(x_flat)
         cut_indices = np.cumsum(self.hidden_layers[:-1])
         logits_per_layer = jnp.split(local_logits, cut_indices, axis=1)
-        # q(h) = Dir(α), α = a_0/K + N softmax(logits), so α_0 = a_0 + N.
         n_obs = jnp.sum(x_flat, axis=-1, keepdims=True)
-        logits = logits_per_layer[-1]
-        a_0 = self.e_0 / self.f_0
-        alpha = a_0 / logits.shape[-1] + n_obs * softmax(logits, axis=-1)
-        logits_per_layer[-1] = jnp.log(alpha)
+        logits_per_layer[-1] = jnp.log(self._h_conc(logits_per_layer[-1], n_obs))
         return logits_per_layer
 
     def transform(self, x: PyTree):

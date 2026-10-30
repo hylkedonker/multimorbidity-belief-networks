@@ -41,7 +41,7 @@ flags.DEFINE_string(
 flags.DEFINE_integer("seed", 42, "Random seed.")
 flags.DEFINE_integer(
     "n_posterior_samples",
-    512,
+    32,  # Small number, because we have a huge number of records.
     "Number of Monte Carlo draws `(h^{(s)}, w^{(s)}) ~ q(h) q(w)`.",
 )
 config_flags.DEFINE_config_file(

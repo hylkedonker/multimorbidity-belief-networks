@@ -42,9 +42,7 @@ FLAGS = flags.FLAGS
 flags.DEFINE_string("workdir", "/mnt/output/", "Directory to store model data.")
 flags.DEFINE_string(
     "dataset",
-    str(
-        Path(__file__).parent.parent.parent / "artifacts" / "clustering" / "1_classify"
-    ),
+    str(Path(__file__).parent.parent.parent / "artifacts" / "1_classify"),
     "Path to the dataset directory.",
 )
 flags.DEFINE_integer("seed", 42, "Random seed.")

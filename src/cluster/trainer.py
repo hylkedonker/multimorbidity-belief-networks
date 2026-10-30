@@ -2,7 +2,7 @@ from pathlib import Path
 
 from absl import logging
 from flax import nnx
-from jax import jit, tree
+from jax import jit, random, tree
 import jax.numpy as jnp
 from jaxtyping import PyTree
 from ml_collections import ConfigDict
@@ -14,7 +14,7 @@ import pandas as pd
 from amortized_omninomial import AmortizedOmninomialBelief
 from math_utils import kl_div_dirichlet
 from metrics import tree_perplexity
-from tree_utils import tree_len
+from tree_utils import pytree_holdout_split, subset_patients, tree_len
 from utils import (
     dataframe_to_pytree,
     join_column_level,
@@ -28,7 +28,7 @@ class FixedParameters(nnx.Module):
 
     def __init__(self, m_samples: int, d_out: int, rngs: nnx.Rngs):
         del rngs
-        self.logits = nnx.Param(jnp.zeros((m_samples, d_out)))
+        self.logits = nnx.Param(jnp.zeros((m_samples, d_out), dtype=jnp.float64))
 
     def __call__(self, x):
         return self.logits
@@ -114,6 +114,32 @@ def load_dataset(data_dir: Path):
     ), "Some columns have only one value"
 
     return schema, nnx.State(X_train), nnx.State(X_dev)  # Immutable pytrees
+
+
+def load_train_holdout_subset(
+    data_dir: Path, *, seed: int, n_samples: int, test_size: float = 0.5
+):
+    """Load training data, keep `n_samples` patients, and split observations 1:1.
+
+    The patient subset and the hold-out split are both derived from `seed`, so
+    scripts that share these arguments compare the same arrays.
+
+    Args:
+        data_dir: Directory containing `train.parquet`.
+        seed: Random seed for the patient subset and the hold-out split.
+        n_samples: Number of patients to keep.
+        test_size: Fraction of each patient's categorical observations in split B.
+
+    Returns:
+        schema, X_train_A, X_train_B. The split pytrees are nested dicts of arrays.
+    """
+    schema, x_train, _ = load_dataset(data_dir)
+    key_subset, key_split = random.split(random.key(seed), 2)
+    x_subset = subset_patients(key_subset, x_train.to_pure_dict(), n_samples)
+    x_train_a, x_train_b = pytree_holdout_split(
+        key_split, x_subset, test_size=test_size
+    )
+    return schema, x_train_a, x_train_b
 
 
 def build_model(key, X_train, config: ConfigDict, prior_eta1=None):

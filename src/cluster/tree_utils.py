@@ -65,6 +65,45 @@ def default_init_pytree(key, template: PyTree, dtype=float) -> PyTree:
     )
 
 
+def sample_dirichlet_pytree(key, alpha: PyTree, n_samples: int) -> PyTree:
+    """Draw independent Dirichlet samples for each leaf.
+
+    Args:
+        key: JAX PRNG key.
+        alpha: Concentration parameters. Each leaf is a batch of Dirichlets,
+            with the simplex on the last axis.
+        n_samples: Number of draws, inserted as a new leading axis.
+
+    Returns:
+        A pytree matching `alpha`, with one extra leading axis of size
+        `n_samples`.
+    """
+    leaves, treedef = tree.flatten(alpha)
+    key_tree = tree.unflatten(treedef, random.split(key, len(leaves)))
+    return tree.map(
+        lambda k, b: random.dirichlet(k, b, shape=(n_samples, len(b))),
+        key_tree,
+        alpha,
+    )
+
+
+def subset_patients(key, pytree: PyTree, n_samples: int) -> PyTree:
+    """Keep a random subset of patients along the leading axis.
+
+    Args:
+        key: JAX PRNG key.
+        pytree: Dataset with a shared leading (patient) axis on every leaf.
+        n_samples: Number of patients to keep.
+
+    Returns:
+        A pytree with `n_samples` rows per leaf.
+    """
+    n_patients = tree_len(pytree)
+    assert n_samples <= n_patients, (n_samples, n_patients)
+    indices = random.permutation(key, n_patients)[:n_samples]
+    return tree.map(lambda x: x[indices], pytree)
+
+
 def pytree_holdout_split(
     key, pytree: PyTree, test_size: float = 0.5
 ) -> tuple[PyTree, PyTree]:

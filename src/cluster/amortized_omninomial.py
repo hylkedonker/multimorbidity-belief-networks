@@ -6,7 +6,7 @@ terms of Kullback-Leibler divergences.
 
 import operator
 
-from jax import random, tree, vmap
+from jax import lax, random, tree, vmap
 from jax.nn import softmax
 import jax.numpy as jnp
 from jax.numpy import exp, newaxis
@@ -495,11 +495,14 @@ class AmortizedOmninomialBelief(nnx.Module):
         self.bottom_layer = BottomWeightLayer(K_1, x_template=x_template, **config)
 
     def _h_conc(self, logits, n_obs):
-        """`α` for `q(h) = Dir(α)`, with `α_0 = a_0 + N`."""
-        # !!DANGEROUS!!: THIS ONLY APPLIES WITHOUT CapLayer.
-        K = logits.shape[-1]
-        a_0 = self.e_0 / self.f_0
-        return a_0 / K + n_obs * softmax(logits, axis=-1)
+        """`α` for `q(h) = Dir(α)`, with `α_0 = E_q[c] + N`."""
+        c_mean = exp(self.cap_layer.ln_c_a - self.cap_layer.ln_c_b)
+        r_mean = softmax(self.cap_layer.ln_r_conc)
+        # At the optimum ∂L/∂α = 0, so the indirect gradient wrt `c` and `r`
+        # vanishes. Stop gradient away from the optimum so `c` and `r` are
+        # updated only via `CapLayer` rather than compensating for `logits`.
+        a_k = lax.stop_gradient(c_mean * r_mean)
+        return a_k + n_obs * softmax(logits, axis=-1)
 
     def _amortize(self, x) -> list:
         """Run inference network."""

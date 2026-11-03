@@ -35,8 +35,11 @@ class FixedParameters(nnx.Module):
 
 
 class FlatTopLayer(nnx.Module):
-    def __init__(self, a_0):
+    def __init__(self, a_0, n_components: int):
         self.a_0 = a_0
+        self.ln_c_a = jnp.log(a_0)
+        self.ln_c_b = 0.0
+        self.ln_r_conc = jnp.zeros(n_components)
 
     def __call__(self, ln_h_conc, *, rngs: nnx.Rngs):
         α_ik = jnp.exp(ln_h_conc)
@@ -160,16 +163,24 @@ def build_model(key, X_train, config: ConfigDict, prior_eta1=None):
     )
 
 
-def build_teacher(key, X_train: PyTree, config: ConfigDict, prior_eta1=None):
-    """Shallow network without hyperprior and amortizer."""
+def build_unamortized(key, X_train: PyTree, config: ConfigDict, prior_eta1=None):
+    """Shallow network with hyperprior on `h` and fixed per-patient logits."""
     m_train = tree_len(X_train)
     rngs = nnx.Rngs(key)
     # Change config to be single-layer.
     shallow_config = ConfigDict(config)
     shallow_config.update(NETWORK_SIZE=(config.NETWORK_SIZE[-1],))
     model = build_model(rngs.params(), X_train, shallow_config, prior_eta1=prior_eta1)
-    model.cap_layer = FlatTopLayer(a_0=shallow_config.E_0 / shallow_config.F_0)
     model.amortiser = FixedParameters(m_train, sum(config.NETWORK_SIZE), rngs=rngs)
+    return model
+
+
+def build_teacher(key, X_train: PyTree, config: ConfigDict, prior_eta1=None):
+    """Shallow network without hyperprior and amortizer."""
+    model = build_unamortized(key, X_train, config, prior_eta1=prior_eta1)
+    model.cap_layer = FlatTopLayer(
+        a_0=config.E_0 / config.F_0, n_components=config.NETWORK_SIZE[-1]
+    )
     return model
 
 

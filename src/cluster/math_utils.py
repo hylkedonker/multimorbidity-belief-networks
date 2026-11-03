@@ -44,25 +44,24 @@ def _controlled_gamma_marginal_lnΓ(a, b, c_samples):
     with c ~ Gamma(a, b)
     """
 
-    def _g_region1(c):
-        """Region: 0 < a/b < 1."""
-        return -jnp.log(c)
+    def _f_minus_g_region1(c):
+        """Region: 0 < a/b < 1. Use ln Γ(c) - (-ln c) = ln Γ(c + 1)."""
+        return gammaln(c + 1.0)
 
     def _avg_g_region1():
         """E[-ln x] = ln b - ψ(a) for x ~ Gamma(a, b)."""
         return jnp.log(b) - digamma(a)
 
-    def _g_region2(c):
-        """Region: 1 < a/b < 2."""
-        return jnp.full_like(c, fill_value=0.0)
+    def _f_minus_g_region2(c):
+        """Region: 1 <= a/b <= 2 (g = 0)."""
+        return gammaln(c)
 
     def _avg_g_region2():
         return 0.0
 
-    def _g_region3(c):
-        """Region: a/b > 2."""
-        # First order Taylor expansion of ln Γ(c) around <c>.
-        return gammaln(mean) + (c - mean) * digamma(mean)
+    def _f_minus_g_region3(c):
+        """Region: a/b > 2. Subtract 1st-order Taylor expansion of ln Γ(c) around <c>."""
+        return gammaln(c) - (gammaln(mean) + (c - mean) * digamma(mean))
 
     def _avg_g_region3():
         """E[ln Γ(<c>) + (c - <c>)ψ(<c>)] = ln Γ(<c>)."""
@@ -70,10 +69,10 @@ def _controlled_gamma_marginal_lnΓ(a, b, c_samples):
 
     # g(c) = piecewise function.
     mean = a / b
-    g_samples = lax.cond(
+    f_minus_g = lax.cond(
         mean < 1,
-        _g_region1,
-        lambda c: lax.cond(mean > 2, _g_region3, _g_region2, c),
+        _f_minus_g_region1,
+        lambda c: lax.cond(mean > 2, _f_minus_g_region3, _f_minus_g_region2, c),
         c_samples,
     )
     avg_g = lax.cond(
@@ -81,11 +80,8 @@ def _controlled_gamma_marginal_lnΓ(a, b, c_samples):
         _avg_g_region1,
         lambda: lax.cond(mean > 2, _avg_g_region3, _avg_g_region2),
     )
-    # E_{q(c)} [ln Γ(c)] ≈ E_{MC} [ln Γ(c)] - (E_{MC} [g]) - E[g])
-    f_monte_carlo = gammaln(c_samples)  # f(c) = ln Γ(c)
-    g_monte_carlo = g_samples
-    controlled_samples = f_monte_carlo - (g_monte_carlo - avg_g)
-    return controlled_samples
+    # E_{q(c)} [ln Γ(c)] ≈ E_{MC} [ln Γ(c)] - (E_{MC} [g] - E[g])
+    return f_minus_g + avg_g
 
 
 def _controlled_dirichlet_gamma_marginal_lnΓ(a, b, alpha, c_samples, p_samples):
@@ -101,34 +97,34 @@ def _controlled_dirichlet_gamma_marginal_lnΓ(a, b, alpha, c_samples, p_samples)
     alpha_0 = jnp.sum(alpha, axis=-1, keepdims=True)
     mean = a / b * alpha / alpha_0
 
-    def _g_region1(c, p):
-        """Region: 0 < a/b α(i)/α(0) < 1."""
-        return -jnp.log(c) - jnp.log(p)
+    def _f_minus_g_region1(c, p):
+        """Region: 0 < a/b α(i)/α(0) < 1. Use ln Γ(cp) - (-ln cp) = ln Γ(cp + 1)."""
+        return gammaln(c * p + 1.0)
 
     def _avg_g_region1():
-        """E[-ln c - ln p(i)] = ln b - ψ(a) +  ψ[α(0)] - ψ[α(i)]
+        """E[-ln c - ln p(i)] = ln b - ψ(a) + ψ[α(0)] - ψ[α(i)]
 
         x ~ Gamma(a, b), p ~ Dirichlet(alpha)."""
-        # E[g] = ln b - ψ(a) + ψ[α(0)] - ψ[α(i)]
         return jnp.log(b) - digamma(a) + digamma(alpha_0) - digamma(alpha)
 
-    def _g_region2(c, p):
-        """Region: 1 < a/b α/α(0) < 2."""
-        return jnp.full_like(p, fill_value=0.0)
+    def _f_minus_g_region2(c, p):
+        """Region: 1 <= a/b α/α(0) <= 2 (g = 0)."""
+        return gammaln(c * p)
 
     def _avg_g_region2():
         return jnp.full_like(mean, fill_value=0.0)
 
-    def _g_region3(c, p):
+    def _f_minus_g_region3(c, p):
         """Region: a/b α/α(0) > 2."""
         # 1st order Taylor expansion around <c>,<p(i)>:
         # g = ln Γ(<c><p(i)>) + (c - <c>)<p(i)>ψ(<c><p(i)>) + [p(i)
         #   - <p(i)>]<c>ψ(<c><p(i)>)
-        return (
+        g = (
             gammaln(mean)
             + (c - a / b) * alpha / alpha_0 * digamma(mean)
             + (p - alpha / alpha_0) * a / b * digamma(mean)
         )
+        return gammaln(c * p) - g
 
     def _avg_g_region3():
         """E[g] = ln Γ(<c><p(i)>) = ln Γ(a/b α(i)/α(0))"""
@@ -136,13 +132,15 @@ def _controlled_dirichlet_gamma_marginal_lnΓ(a, b, alpha, c_samples, p_samples)
 
     is_region1 = jnp.expand_dims(mean < 1, axis=0)
     is_region3 = jnp.expand_dims(mean > 2, axis=0)
-    g_samples = jnp.where(
+    # Guard non-selected branches from `gammaln(0)` (`0 * -inf = nan` in backward).
+    p_not_r1 = jnp.where(is_region1, 1.0, p_samples)
+    f_minus_g = jnp.where(
         is_region1,
-        _g_region1(c_samples, p_samples),
+        _f_minus_g_region1(c_samples, p_samples),
         jnp.where(
             is_region3,
-            _g_region3(c_samples, p_samples),
-            _g_region2(c_samples, p_samples),
+            _f_minus_g_region3(c_samples, p_not_r1),
+            _f_minus_g_region2(c_samples, p_not_r1),
         ),
     )
     avg_g = jnp.where(
@@ -151,11 +149,8 @@ def _controlled_dirichlet_gamma_marginal_lnΓ(a, b, alpha, c_samples, p_samples)
         jnp.where(is_region3, _avg_g_region3(), _avg_g_region2()),
     )
 
-    f_monte_carlo = gammaln(c_samples * p_samples)
-    g_monte_carlo = g_samples
     # E_{c,p} [ln Γ{cp(i)}] ≈ E_{MC} [ln Γ{cp(i)}] - (E_{MC}[g] - E[g]).
-    controlled_samples = f_monte_carlo - (g_monte_carlo - avg_g)
-    return controlled_samples
+    return f_minus_g + avg_g
 
 
 def sample_marginal_betaln(key, a, b, alpha, n_particles):

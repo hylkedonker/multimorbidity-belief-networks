@@ -96,11 +96,10 @@ def _controlled_dirichlet_gamma_marginal_lnΓ(a, b, alpha, c_samples, p_samples)
 
     alpha_0 = jnp.sum(alpha, axis=-1, keepdims=True)
     mean = a / b * alpha / alpha_0
-    cp_samples = c_samples * p_samples
 
-    def _f_minus_g_region1(cp):
+    def _f_minus_g_region1(c, p):
         """Region: 0 < a/b α(i)/α(0) < 1. Use ln Γ(cp) - (-ln cp) = ln Γ(cp + 1)."""
-        return gammaln(cp + 1.0)
+        return gammaln(c * p + 1.0)
 
     def _avg_g_region1():
         """E[-ln c - ln p(i)] = ln b - ψ(a) + ψ[α(0)] - ψ[α(i)]
@@ -108,14 +107,14 @@ def _controlled_dirichlet_gamma_marginal_lnΓ(a, b, alpha, c_samples, p_samples)
         x ~ Gamma(a, b), p ~ Dirichlet(alpha)."""
         return jnp.log(b) - digamma(a) + digamma(alpha_0) - digamma(alpha)
 
-    def _f_minus_g_region2(cp):
+    def _f_minus_g_region2(c, p):
         """Region: 1 <= a/b α/α(0) <= 2 (g = 0)."""
-        return gammaln(cp)
+        return gammaln(c * p)
 
     def _avg_g_region2():
         return jnp.full_like(mean, fill_value=0.0)
 
-    def _f_minus_g_region3(c, p, cp):
+    def _f_minus_g_region3(c, p):
         """Region: a/b α/α(0) > 2."""
         # 1st order Taylor expansion around <c>,<p(i)>:
         # g = ln Γ(<c><p(i)>) + (c - <c>)<p(i)>ψ(<c><p(i)>) + [p(i)
@@ -125,7 +124,7 @@ def _controlled_dirichlet_gamma_marginal_lnΓ(a, b, alpha, c_samples, p_samples)
             + (c - a / b) * alpha / alpha_0 * digamma(mean)
             + (p - alpha / alpha_0) * a / b * digamma(mean)
         )
-        return gammaln(cp) - g
+        return gammaln(c * p) - g
 
     def _avg_g_region3():
         """E[g] = ln Γ(<c><p(i)>) = ln Γ(a/b α(i)/α(0))"""
@@ -134,14 +133,14 @@ def _controlled_dirichlet_gamma_marginal_lnΓ(a, b, alpha, c_samples, p_samples)
     is_region1 = jnp.expand_dims(mean < 1, axis=0)
     is_region3 = jnp.expand_dims(mean > 2, axis=0)
     # Guard non-selected branches from `gammaln(0)` (`0 * -inf = nan` in backward).
-    cp_not_r1 = jnp.where(is_region1, 1.0, cp_samples)
+    p_not_r1 = jnp.where(is_region1, 1.0, p_samples)
     f_minus_g = jnp.where(
         is_region1,
-        _f_minus_g_region1(cp_samples),
+        _f_minus_g_region1(c_samples, p_samples),
         jnp.where(
             is_region3,
-            _f_minus_g_region3(c_samples, p_samples, cp_not_r1),
-            _f_minus_g_region2(cp_not_r1),
+            _f_minus_g_region3(c_samples, p_not_r1),
+            _f_minus_g_region2(c_samples, p_not_r1),
         ),
     )
     avg_g = jnp.where(

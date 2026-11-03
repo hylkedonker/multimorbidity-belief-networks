@@ -22,10 +22,8 @@ from math_utils import (
 )
 from nets import MLP
 from tree_utils import (
-    default_init_pytree,
     sum_leaves,
     tree_full_like,
-    tree_exp,
 )
 from utils import ArraySlot
 
@@ -208,7 +206,7 @@ class BottomWeightLayer(nnx.Module):
         n_components: int,
         *,
         dataset_size: int,
-        x_template: PyTree[ArraySlot],
+        x_template: PyTree[Array],
         η: PyTree | float | tuple = 1.0,
         rngs: nnx.Rngs,
     ):
@@ -217,10 +215,13 @@ class BottomWeightLayer(nnx.Module):
             n_components: Number of topics K.
             dataset_size: Number of training examples in the full dataset.
             η: Hyperparameter of prior bottom layer: w(k,f) ~ Dir[η].
-            x_template: A placeholder PyTree shaped like the training data.
+            x_template: Training data PyTree used to infer shapes and total counts `x_0`.
         """
         self.n_components = n_components
         self.dataset_size = dataset_size
+        self.x_0 = nnx.data(nnx.State(tree.map(jnp.sum, x_template)))
+        assert tree.all(tree.map(lambda n: n > 0, self.x_0))
+
         # Each leaf corresponds to multinomial index f, with a different number of
         # features.
         w_template = tree.map(
@@ -229,28 +230,40 @@ class BottomWeightLayer(nnx.Module):
 
         # p[w(f,k)] = Dirichlet[η(f,k)].
         if isinstance(η, (float, tuple)):
-            self.η = nnx.data(tree_full_like(w_template, jnp.array(η)))
+            self.η = nnx.data(nnx.State(tree_full_like(w_template, jnp.array(η))))
         else:
-            self.η = nnx.data(η)
+            self.η = nnx.data(nnx.State(η))
 
-        # q[w(f,k)] = Dirichlet[β(f,k)]
+        # q[w(f,k)] = Dirichlet[β(f,k)], overdispersed wrt the prior.
+        scale = 0.5
+        a_gamma = jnp.full((n_components, 1), scale)
+        self.gamma = nnx.Param(rngs.params.loggamma(a_gamma))
+
         vals, treedef = tree.flatten(w_template)
         keys = random.split(rngs.params(), num=len(vals))
         key_tree = tree.unflatten(treedef, keys)
-        # Mean direction from the prior, total concentration `m / K`.
-        conc = self.dataset_size / self.n_components
-        beta = tree.map(lambda k, e: conc * random.dirichlet(k, e), key_tree, self.η)
-        self.ln_beta: PyTree[Float[Array, "g ..."]] = nnx.Param(
+        xi = tree.map(lambda k, e: random.loggamma(k, scale * e), key_tree, self.η)
+        self.xi: PyTree[Float[Array, "g ..."]] = nnx.Param(
             # Wrap in State to make immutable pytree for nnx.grad.
-            nnx.State(tree.map(lambda x: jnp.log(x), beta))
+            nnx.State(xi)
+        )
+
+    def _w_conc(self):
+        """`β` for `q(w) = Dir(β)`, with `β_0 = η_0 + x_0`."""
+        p_k = softmax(self.gamma, axis=0)
+        return tree.map(
+            lambda eta, x_0, xi: eta + x_0 * p_k * softmax(xi, axis=-1),
+            self.η,
+            self.x_0,
+            self.xi.get_value(),
         )
 
     def __call__(self):
         """Compute KL divergence between model and guide and expose concentration."""
         # 1) Use closed-form expression of ELBO term.
         # E_{q(w)}[ln p(w) - ln q(w)] = -D_KL[q(w) || p(w)].
-        betas = tree_exp(self.ln_beta)
-        kl_w_fk = tree.map(kl_div_dirichlet, betas.value, self.η)
+        betas = self._w_conc()
+        kl_w_fk = tree.map(kl_div_dirichlet, betas, self.η)
 
         # 2) Combine likelihoods of different multinomials (indexed by f).
         kl_w_k = sum_leaves(kl_w_fk)
@@ -483,8 +496,10 @@ class AmortizedOmninomialBelief(nnx.Module):
 
     def _h_conc(self, logits, n_obs):
         """`α` for `q(h) = Dir(α)`, with `α_0 = a_0 + N`."""
+        # !!DANGEROUS!!: THIS ONLY APPLIES WITHOUT CapLayer.
+        K = logits.shape[-1]
         a_0 = self.e_0 / self.f_0
-        return a_0 / logits.shape[-1] + n_obs * softmax(logits, axis=-1)
+        return a_0 / K + n_obs * softmax(logits, axis=-1)
 
     def _amortize(self, x) -> list:
         """Run inference network."""
@@ -566,11 +581,9 @@ class AmortizedOmninomialBelief(nnx.Module):
             lambda x: avg_ln_h[:, None, :] + x.transpose()[None, ...], avg_ln_w
         )
         ln_Z = tree.map(lambda x: logsumexp(x, axis=-1), logits_phi)
-        # Unbox the params, because the pytrees must be identical.
-        ln_Z_unboxed = ln_Z.get_value()
         # Sum over multinomial leaves.
         likelihood = sum_leaves(
-            tree.map(lambda x, y: jnp.sum(x * y, axis=-1), x_batch, ln_Z_unboxed)
+            tree.map(lambda x, y: jnp.sum(x * y, axis=-1), x_batch, ln_Z)
         )
         # Sum over examples i and divide by dataset size (= average).
         likelihood_per_example = jnp.mean(likelihood, axis=0)
@@ -585,7 +598,7 @@ class AmortizedOmninomialBelief(nnx.Module):
         """Predict average multinomial probabilities."""
         _, betas = self.bottom_layer()
         weights_avg: PyTree[Float[Array, "z g ..."]] = tree.map(
-            lambda b: b / b.sum(axis=-1, keepdims=True), betas.get_value()
+            lambda b: b / b.sum(axis=-1, keepdims=True), betas
         )
         hidden_avg = self.transform(x)
         # Activation: a(i,f,j) = ∑ h(i,k) w(k,f,j)

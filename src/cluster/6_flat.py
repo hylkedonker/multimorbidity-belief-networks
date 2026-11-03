@@ -57,7 +57,6 @@ def _sample_posterior(key, model, x_train_a, n_samples: int):
     *_, ln_alpha = model._amortize(x_train_a)
     alpha = jnp.exp(ln_alpha)
     _, betas = model.bottom_layer()
-    betas = betas.get_value()
 
     key_h, key_w = random.split(key)
     h_samples = random.dirichlet(key_h, alpha, shape=(n_samples, len(alpha)))

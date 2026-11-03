@@ -128,7 +128,7 @@ def main(_):
     hidden = teacher.transform(x_train_a)
     mean_max_p = hidden.max(axis=-1).mean()
     entropy = -(hidden * jnp.log(hidden + 1e-15)).sum(axis=-1).mean()
-    c_mean = jnp.exp(teacher.cap_layer.ln_c_a) / jnp.exp(teacher.cap_layer.ln_c_b)
+    c_mean = jnp.exp(teacher.cap_layer.ln_c_a - teacher.cap_layer.ln_c_b)
     r_mean = softmax(teacher.cap_layer.ln_r_conc)
 
     logging.info(

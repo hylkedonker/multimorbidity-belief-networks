@@ -54,15 +54,14 @@ def _controlled_gamma_marginal_lnΓ(a, b, c_samples):
 
     def _f_minus_g_region2(c):
         """Region: 1 <= a/b <= 2 (g = 0)."""
-        return gammaln(jnp.where(mean < 1, 1.0, c))
+        return gammaln(c)
 
     def _avg_g_region2():
         return 0.0
 
     def _f_minus_g_region3(c):
         """Region: a/b > 2. Subtract 1st-order Taylor expansion of ln Γ(c) around <c>."""
-        c_safe = jnp.where(mean < 1, 1.0, c)
-        return gammaln(c_safe) - (gammaln(mean) + (c_safe - mean) * digamma(mean))
+        return gammaln(c) - (gammaln(mean) + (c - mean) * digamma(mean))
 
     def _avg_g_region3():
         """E[ln Γ(<c>) + (c - <c>)ψ(<c>)] = ln Γ(<c>)."""

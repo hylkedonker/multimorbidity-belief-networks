@@ -133,13 +133,14 @@ class CapLayer(nnx.Module):
 
         # q(r) = Dirichlet(r_conc).
         a_r = jnp.full([self.n_components], fill_value=self.γ_0 / self.n_components)
-        self.ln_r_conc = nnx.Param(jnp.log(rngs.params.dirichlet(a_r) * 2.0))
+        self.ln_r_conc = nnx.Param(jnp.log(rngs.params.dirichlet(a_r) * self.γ_0))
 
-        # q(c) = Gamma(c_a, c_b).
-        # Posterior should be around the prior, if the prior is good.
-        ln_c_a = rngs.loggamma(100.0 * e_0) - jnp.log(100.0 * f_0)
-        self.ln_c_a = nnx.Param(ln_c_a + 1.0)
-        self.ln_c_b = nnx.Param(jnp.log(f_0) + 1.0)
+        # q(c) = Gamma(c_a, c_b), initialized near the prior Gamma(e_0, f_0)
+        # so E_q[c] = c_a / c_b ≈ e_0 / f_0 (with 1/scale variance around e_0).
+        scale = 100.0
+        ln_c_a = rngs.loggamma(scale * e_0) - jnp.log(scale)
+        self.ln_c_a = nnx.Param(ln_c_a)
+        self.ln_c_b = nnx.Param(jnp.log(f_0))
 
     def __call__(self, ln_h_conc, *, rngs: nnx.Rngs):
         """Make a Monte Carlo estimate of D_KL(q || p).

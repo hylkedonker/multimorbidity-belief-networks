@@ -10,10 +10,10 @@ This repository implements a probabilistic framework to identify patient cluster
 
 To obtain the results presented in the manuscript, execute the following files in order:
 
-1.  **`1_classify.ipynb`**: Preprocess administrative data and map ICD-10 codes to chronic conditions.
-2.  **`2_task.py`**: Model training and posterior inference.
-3.  **`3_sensitivity_analysis.ipynb`**: Evaluate cluster stability and replicability.
-4.  **`4_annotate.ipynb`**: Interpret and visualize the resulting multimorbidity clusters.
+1.  **`01_classify.ipynb`**: Preprocess administrative data and map ICD-10 codes to chronic conditions.
+2.  **`02_task.py`**: Model training and posterior inference.
+3.  **`03_sensitivity_analysis.ipynb`**: Evaluate cluster stability and replicability.
+4.  **`04_annotate.ipynb`**: Interpret and visualize the resulting multimorbidity clusters.
 
 ## Core Modules
 

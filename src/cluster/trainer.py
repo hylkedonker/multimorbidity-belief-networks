@@ -14,11 +14,17 @@ import pandas as pd
 from amortized_omninomial import AmortizedOmninomialBelief
 from math_utils import kl_div_dirichlet
 from metrics import tree_perplexity
-from tree_utils import pytree_holdout_split, subset_patients, tree_len
+from tree_utils import (
+    pytree_holdout_split,
+    sample_dirichlet_pytree,
+    subset_patients,
+    tree_len,
+)
 from utils import (
     dataframe_to_pytree,
     join_column_level,
     next_batch,
+    pytree_to_dataframe,
     split_column_level,
 )
 
@@ -59,7 +65,7 @@ def assert_finite(model):
         raise ValueError("NaN values encountered.")
 
 
-def get_cluster_prior(n_extra_clusters):
+def get_cluster_prior(n_extra_clusters: int = 0):
     ASSETS = Path(__file__).parent.parent.parent / "assets"
     # Load and prepare prior presence probabilities from literature.
     prior_presence = pd.read_csv(
@@ -101,6 +107,17 @@ def get_cluster_prior(n_extra_clusters):
     return prior.sort_index(axis="columns")
 
 
+def literature_eta(schema, x_train, n_extra_clusters: int = 0):
+    """Cluster-based Dirichlet prior `η` aligned to the training schema."""
+    if isinstance(x_train, nnx.State):
+        x_train = x_train.to_pure_dict()
+    df_train = pytree_to_dataframe(x_train, schema)
+    prior = get_cluster_prior(n_extra_clusters=n_extra_clusters)[df_train.columns]
+    eta, schema_prior = dataframe_to_pytree(prior)
+    assert tree.all(tree.map(lambda x, y: jnp.all(x == y), schema, schema_prior))
+    return nnx.State(eta)
+
+
 def load_dataset(data_dir: Path):
     df_train = pd.read_parquet(data_dir / "train.parquet")
     df_train = split_column_level(df_train, level=1)
@@ -120,9 +137,9 @@ def load_dataset(data_dir: Path):
 
 
 def load_train_holdout_subset(
-    data_dir: Path, *, seed: int, n_samples: int, test_size: float = 0.5
+    data_dir: Path, *, seed: int, m_samples: int, test_size: float = 0.5
 ):
-    """Load training data, keep `n_samples` patients, and split observations 1:1.
+    """Load training data, keep `m_samples` patients, and split observations 1:1.
 
     The patient subset and the hold-out split are both derived from `seed`, so
     scripts that share these arguments compare the same arrays.
@@ -130,7 +147,7 @@ def load_train_holdout_subset(
     Args:
         data_dir: Directory containing `train.parquet`.
         seed: Random seed for the patient subset and the hold-out split.
-        n_samples: Number of patients to keep.
+        m_samples: Number of patients to keep.
         test_size: Fraction of each patient's categorical observations in split B.
 
     Returns:
@@ -138,9 +155,14 @@ def load_train_holdout_subset(
     """
     schema, x_train, _ = load_dataset(data_dir)
     key_subset, key_split = random.split(random.key(seed), 2)
-    x_subset = subset_patients(key_subset, x_train.to_pure_dict(), n_samples)
+    x_subset = subset_patients(key_subset, x_train.to_pure_dict(), m_samples)
     x_train_a, x_train_b = pytree_holdout_split(
         key_split, x_subset, test_size=test_size
+    )
+    n_channels = len(tree.leaves(x_train_a))
+    logging.info(
+        f"Hold-out split: {tree_len(x_train_a)} patients, "
+        f"{n_channels} Bernoulli channels."
     )
     return schema, x_train_a, x_train_b
 
@@ -175,7 +197,21 @@ def build_unamortized(key, X_train: PyTree, config: ConfigDict, prior_eta1=None)
     return model
 
 
-def build_teacher(key, X_train: PyTree, config: ConfigDict, prior_eta1=None):
+def build_flat_amortized(key, X_train: PyTree, config: ConfigDict, prior_eta1=None):
+    """Shallow network without hyperprior, with amortizing inference network."""
+    rngs = nnx.Rngs(key)
+    shallow_config = ConfigDict(config)
+    shallow_config.update(NETWORK_SIZE=(config.NETWORK_SIZE[-1],))
+    model = build_model(rngs.params(), X_train, shallow_config, prior_eta1=prior_eta1)
+    model.cap_layer = FlatTopLayer(
+        a_0=config.E_0 / config.F_0, n_components=config.NETWORK_SIZE[-1]
+    )
+    return model
+
+
+def build_flat_unamortized(
+    key, X_train: PyTree, config: ConfigDict, prior_eta1=None
+):
     """Shallow network without hyperprior and amortizer."""
     model = build_unamortized(key, X_train, config, prior_eta1=prior_eta1)
     model.cap_layer = FlatTopLayer(
@@ -184,25 +220,39 @@ def build_teacher(key, X_train: PyTree, config: ConfigDict, prior_eta1=None):
     return model
 
 
-def train_teacher(key, teacher: nnx.Module, X_train, teacher_config: ConfigDict):
-    """Train shallow teacher network; used as labels to train the student network."""
+def sample_posterior(key, model, x_train_a, S_posterior_samples: int):
+    """Draw `(h^{(s)}, w^{(s)}) ~ q(h | X^A) q(w)`."""
+    *_, ln_alpha = model._amortize(x_train_a)
+    alpha = jnp.exp(ln_alpha)
+    _, betas = model.bottom_layer()
+
+    key_h, key_w = random.split(key)
+    h_samples = random.dirichlet(
+        key_h, alpha, shape=(S_posterior_samples, len(alpha))
+    )
+    w_samples = sample_dirichlet_pytree(key_w, betas, S_posterior_samples)
+    return h_samples, w_samples
+
+
+def train_model(key, model: nnx.Module, X_train, config: ConfigDict):
+    """Train belief network on `X_train` with full-batch Adam."""
     rngs = nnx.Rngs(key)
 
     optimizer = nnx.Optimizer(
-        teacher, optax.adam(teacher_config.LEARNING_RATE), wrt=nnx.Param
+        model, optax.adam(config.LEARNING_RATE), wrt=nnx.Param
     )
     metrics = nnx.MultiMetric(
         loss=nnx.metrics.Average("loss"), perplexity=nnx.metrics.Average("perplexity")
     )
     eval_every = 10
-    for step in range(teacher_config.NUM_EPOCHS):
-        train_step(rngs(), teacher, X_train, optimizer, metrics)
-        assert_finite(teacher)
+    for step in range(config.NUM_EPOCHS):
+        train_step(rngs(), model, X_train, optimizer, metrics)
+        assert_finite(model)
 
         if step % eval_every == 0:
-            eval_step(rngs(), teacher, X_train, metrics)
+            eval_step(rngs(), model, X_train, metrics)
             info = "; ".join(f"{m}={v:0.4f}" for m, v in metrics.compute().items())
-            logging.info(f"Teacher ({step}/{teacher_config.NUM_EPOCHS}): {info}")
+            logging.info(f"Train ({step}/{config.NUM_EPOCHS}): {info}")
             metrics.reset()
 
 

@@ -65,10 +65,9 @@ def main(_):
     assert n_extra_clusters >= 0
 
     # Compute eta based on config flag
+    eta = cfg.ETA_1
     if cfg.USE_CLUSTER_PRIOR:
         eta = literature_eta(schema, X_train, n_extra_clusters)
-    else:
-        eta = cfg.ETA_1  # Use simple tuple prior
 
     wandb_resume = "allow"
     wandb.init(project="multimorbidity", config=dict(cfg), resume=wandb_resume)

@@ -107,10 +107,12 @@ def get_cluster_prior(n_extra_clusters: int = 0):
     return prior.sort_index(axis="columns")
 
 
-def literature_eta(schema, x_train):
+def literature_eta(schema, x_train, n_extra_clusters: int = 0):
     """Cluster-based Dirichlet prior `η` aligned to the training schema."""
+    if isinstance(x_train, nnx.State):
+        x_train = x_train.to_pure_dict()
     df_train = pytree_to_dataframe(x_train, schema)
-    prior = get_cluster_prior(n_extra_clusters=0)[df_train.columns]
+    prior = get_cluster_prior(n_extra_clusters=n_extra_clusters)[df_train.columns]
     eta, schema_prior = dataframe_to_pytree(prior)
     assert tree.all(tree.map(lambda x, y: jnp.all(x == y), schema, schema_prior))
     return nnx.State(eta)

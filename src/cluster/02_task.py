@@ -6,7 +6,7 @@ Requires a dataset directory containing `train.parquet` and `dev.parquet`
 `--workdir`.
 
 Example:
-    python3 task.py --seed=20260117 --workdir=artifacts/clustering/2_train/
+    python3 02_task.py --seed=20260117 --workdir=artifacts/clustering/2_train/
 """
 
 import jax
@@ -17,7 +17,6 @@ from pathlib import Path
 
 from absl import app, flags, logging
 from flax import nnx
-from jax import tree
 import jax.numpy as jnp
 from ml_collections import config_flags
 import optax
@@ -26,16 +25,16 @@ import wandb
 from tree_utils import tree_len
 from trainer import (
     assert_finite,
+    build_flat_unamortized,
     build_model,
-    build_teacher,
     eval_step,
-    get_cluster_prior,
+    literature_eta,
     load_dataset,
+    train_model,
     train_step,
     train_student,
-    train_teacher,
 )
-from utils import dataframe_to_pytree, next_batch, pytree_to_dataframe
+from utils import next_batch
 
 
 FLAGS = flags.FLAGS
@@ -67,13 +66,7 @@ def main(_):
 
     # Compute eta based on config flag
     if cfg.USE_CLUSTER_PRIOR:
-        df_train = pytree_to_dataframe(X_train.to_pure_dict(), schema)
-        prior = get_cluster_prior(n_extra_clusters)
-        # Make sure prior is ordered the same as the training data.
-        prior = prior[df_train.columns]
-        eta, schema_prior = dataframe_to_pytree(prior)
-        eta = nnx.State(eta)
-        assert tree.all(tree.map(lambda x, y: jnp.all(x == y), schema, schema_prior))
+        eta = literature_eta(schema, X_train, n_extra_clusters)
     else:
         eta = cfg.ETA_1  # Use simple tuple prior
 
@@ -90,8 +83,8 @@ def main(_):
     target_model = build_model(rngs(), X_train, cfg, prior_eta1=eta)
 
     logging.info("Start training teacher model.")
-    teacher = build_teacher(rngs.params(), X_train, cfg, prior_eta1=eta)
-    train_teacher(rngs(), teacher, X_train, cfg.TEACHER)
+    teacher = build_flat_unamortized(rngs.params(), X_train, cfg, prior_eta1=eta)
+    train_model(rngs(), teacher, X_train, cfg.TEACHER)
     y_teacher = teacher.amortiser.logits.get_value()
 
     logging.info("Start training student model.")

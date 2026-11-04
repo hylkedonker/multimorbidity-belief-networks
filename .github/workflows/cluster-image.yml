@@ -1,19 +1,16 @@
 # Build the CUDA image and pull it onto Vaxtron as an Apptainer SIF.
 #
-# Project root (HPC layout):
-#   /groups/umcg-integralezorg/tmp04/umcg-hcdonker/clankers/multimorbidity-belief-networks
-#     apptainer/{images,cache,tmp}
-#     jobs/
-#     logs/
-#     runs/
-#     jobs/input/train.parquet        # rsync'd by hand; not deployed by this workflow
+# `PROJECT_ROOT` is an Actions secret. Under it:
+#   apptainer/{images,cache,tmp}
+#   jobs/
+#   logs/
+#   runs/
+#   jobs/input/train.parquet        # rsync'd by hand; not deployed by this workflow
 #
-# Repository secret:
-#   CLUSTER_SSH_PRIVATE_KEY  ed25519 key accepted by foyer+vaxtron as umcg-hcdonker
-#
-# Push to main builds, pushes ghcr.io/<owner>/multimorbidity-belief-networks/cuda:<sha>,
-# and sbatch --wait the pull. workflow_dispatch does the same from any branch.
-# Set submit_ablation to also queue the GPU sweep. That sweep does not block CI.
+# A push to main builds and pushes
+# ghcr.io/<owner>/multimorbidity-belief-networks/cuda:<sha>, then sbatch --wait
+# the pull. workflow_dispatch does the same from any branch. This workflow
+# does not submit the ablation sweep.
 
 name: cluster-image
 
@@ -28,11 +25,6 @@ on:
       - scripts/compute-cluster/**
       - .github/workflows/cluster-image.yml
   workflow_dispatch:
-    inputs:
-      submit_ablation:
-        description: Queue the GPU ablation sweep after the SIF exists
-        type: boolean
-        default: false
 
 concurrency:
   group: cluster-image-${{ github.ref }}
@@ -44,7 +36,6 @@ permissions:
 
 env:
   IMAGE: ghcr.io/hylkedonker/multimorbidity-belief-networks/cuda
-  PROJECT_ROOT: /groups/umcg-integralezorg/tmp04/umcg-hcdonker/clankers/multimorbidity-belief-networks
 
 jobs:
   docker:
@@ -102,12 +93,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Require cluster SSH key
+      - name: Require cluster secrets
         env:
           CLUSTER_SSH_PRIVATE_KEY: ${{ secrets.CLUSTER_SSH_PRIVATE_KEY }}
+          PROJECT_ROOT: ${{ secrets.PROJECT_ROOT }}
         run: |
-          if [ -z "${CLUSTER_SSH_PRIVATE_KEY}" ]; then
-            echo "Add repository secret CLUSTER_SSH_PRIVATE_KEY before this job can reach foyer+vaxtron."
+          if [ -z "${CLUSTER_SSH_PRIVATE_KEY}" ] || [ -z "${PROJECT_ROOT}" ]; then
+            echo "The cluster SSH key or PROJECT_ROOT secret is missing."
             exit 1
           fi
 
@@ -145,12 +137,12 @@ jobs:
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_USER: ${{ github.repository_owner }}
+          PROJECT_ROOT: ${{ secrets.PROJECT_ROOT }}
           TAG: ${{ needs.docker.outputs.tag }}
           LINK_LATEST: ${{ needs.docker.outputs.link_latest }}
         run: |
           set -euo pipefail
           echo "TAG=${TAG}"
-          echo "SIF=${PROJECT_ROOT}/apptainer/images/multimorbidity-belief-networks_${TAG}_cuda.sif"
           ssh -o BatchMode=yes foyer+vaxtron \
             "mkdir --parents '${PROJECT_ROOT}/jobs' '${PROJECT_ROOT}/logs' '${PROJECT_ROOT}/runs' '${PROJECT_ROOT}/apptainer'"
           umask 077
@@ -164,17 +156,11 @@ jobs:
           rsync --archive \
             scripts/compute-cluster/pull_to_compute_cluster.sh \
             "foyer+vaxtron:${PROJECT_ROOT}/jobs/submit-apptainer-${TAG}.sh"
-          rsync --archive \
-            scripts/compute-cluster/ablation_job.sh \
-            "foyer+vaxtron:${PROJECT_ROOT}/jobs/ablation-${TAG}.sh"
           ssh -o BatchMode=yes foyer+vaxtron \
-            "chmod +x '${PROJECT_ROOT}/jobs/submit-apptainer-${TAG}.sh' '${PROJECT_ROOT}/jobs/ablation-${TAG}.sh' && sbatch --wait '${PROJECT_ROOT}/jobs/submit-apptainer-${TAG}.sh' '${TAG}' '${LINK_LATEST}'"
-
-      - name: Queue the GPU ablation
-        if: github.event_name == 'workflow_dispatch' && inputs.submit_ablation
-        env:
-          TAG: ${{ needs.docker.outputs.tag }}
-        run: |
-          set -euo pipefail
-          ssh -o BatchMode=yes foyer+vaxtron \
-            "sbatch '${PROJECT_ROOT}/jobs/ablation-${TAG}.sh' '${TAG}'"
+            "chmod +x '${PROJECT_ROOT}/jobs/submit-apptainer-${TAG}.sh' && \
+             export PROJECT_ROOT='${PROJECT_ROOT}' && \
+             sbatch --wait \
+               --output='${PROJECT_ROOT}/logs/%x-%j.out' \
+               --error='${PROJECT_ROOT}/logs/%x-%j.err' \
+               --export=ALL \
+               '${PROJECT_ROOT}/jobs/submit-apptainer-${TAG}.sh' '${TAG}' '${LINK_LATEST}'"

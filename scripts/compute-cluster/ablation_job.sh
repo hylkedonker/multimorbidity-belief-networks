@@ -11,6 +11,9 @@
 # Dataset (not in git), bind-mounted at `/data`:
 #   ${PROJECT_ROOT}/jobs/input/train.parquet
 #
+# Export PROJECT_ROOT before sbatch. Point --output and --error at
+# ${PROJECT_ROOT}/logs/. This script is not submitted by CI.
+#
 #SBATCH --job-name=mbn-ablation
 #SBATCH --partition=gpu_xe7745
 #SBATCH --gres=gpu:rtx6000:1
@@ -20,13 +23,14 @@
 #SBATCH --nodes=1
 #SBATCH --qos=regular
 #SBATCH --array=0-71%6
-#SBATCH --output=/groups/umcg-integralezorg/tmp04/umcg-hcdonker/clankers/multimorbidity-belief-networks/logs/%x-%A_%a.out
-#SBATCH --error=/groups/umcg-integralezorg/tmp04/umcg-hcdonker/clankers/multimorbidity-belief-networks/logs/%x-%A_%a.err
 
 set -euo pipefail
 
 PROJECT_NAME="multimorbidity-belief-networks"
-PROJECT_ROOT="/groups/umcg-integralezorg/tmp04/umcg-hcdonker/clankers/${PROJECT_NAME}"
+if [ -z "${PROJECT_ROOT:-}" ]; then
+	>&2 echo "Error: PROJECT_ROOT is not set."
+	exit 1
+fi
 
 tag="${1:-}"
 if [ -z "${tag}" ]; then

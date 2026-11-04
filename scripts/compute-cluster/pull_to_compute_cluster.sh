@@ -3,7 +3,10 @@
 #
 # Usage (on Vaxtron):
 #
-#   sbatch --wait pull_to_compute_cluster.sh <tag> [link_latest]
+#   PROJECT_ROOT=... sbatch --wait \
+#     --output="${PROJECT_ROOT}/logs/%x-%j.out" \
+#     --error="${PROJECT_ROOT}/logs/%x-%j.err" \
+#     pull_to_compute_cluster.sh <tag> [link_latest]
 #
 # Tag format: YYYYMMDD-<branch-slug>-<commit-short-sha>
 # The Docker tag is the last hyphen field (the commit short SHA).
@@ -22,14 +25,15 @@
 #SBATCH --nodes=1
 #SBATCH --qos=regular
 #SBATCH --tmp=200G
-#SBATCH --output=/groups/umcg-integralezorg/tmp04/umcg-hcdonker/clankers/multimorbidity-belief-networks/logs/%x-%j.out
-#SBATCH --error=/groups/umcg-integralezorg/tmp04/umcg-hcdonker/clankers/multimorbidity-belief-networks/logs/%x-%j.err
 
 set -euo pipefail
 
 PROJECT_NAME="multimorbidity-belief-networks"
 IMAGE_REGISTRY="ghcr.io/hylkedonker/${PROJECT_NAME}"
-PROJECT_ROOT="/groups/umcg-integralezorg/tmp04/umcg-hcdonker/clankers/${PROJECT_NAME}"
+if [ -z "${PROJECT_ROOT:-}" ]; then
+	>&2 echo "Error: PROJECT_ROOT is not set."
+	exit 1
+fi
 
 tag="${1:-}"
 link_latest="${2:-0}"

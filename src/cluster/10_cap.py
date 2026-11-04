@@ -1,6 +1,6 @@
 """Train the full amortized belief network with `CapLayer` hyperpriors.
 
-Extends `9_amort.py` by restoring `CapLayer` with one prior pseudo-count per
+Extends `09_amort.py` by restoring `CapLayer` with one prior pseudo-count per
 patient per cluster (`e_0 = m E_0 = m K`, `f_0 = m F_0 = m`, `γ_0 = m GAMMA_0 = m K`),
 keeping the literature-derived weight prior `w_{kf} ~ Dir(η_{kf})` and the
 amortizing MLP trained directly on the ELBO. Hold-out perplexity is evaluated

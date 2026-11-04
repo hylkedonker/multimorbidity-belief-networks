@@ -3,10 +3,12 @@
 Train on `X_train_A` and evaluate patient-profile perplexity on `X_train_B` using
 class responsibilities `γ_ik = p(z_i = k | X_i^A, θ̂)` from the training split only:
 
-    p_LCA(X_i^B | X_i^A, θ̂) = Σ_k γ_ik Π_{f ∈ B_i} ŵ_{kf, x_if^B}.
+    p_LCA(X_i^B | X_i^A, θ̂) = Σ_k γ_ik Π_{f ∈ B_i} ŵ_{kf, x_if^B},
+
+where `B_i` is the set of held-out channels observed for patient `i` in `X_i^B`.
 
 Example:
-    python3 6_lca.py --seed=42
+    python3 6_lca.py
 """
 
 from pathlib import Path
@@ -25,7 +27,7 @@ import pandas as pd
 from stepmix.stepmix import StepMix
 
 from trainer import load_train_holdout_subset
-from tree_utils import sum_leaves, tree_len
+from tree_utils import sum_leaves
 from utils import pytree_to_dataframe
 
 
@@ -35,18 +37,9 @@ flags.DEFINE_string(
     str(Path(__file__).parent.parent.parent / "artifacts" / "1_classify"),
     "Path to the dataset directory.",
 )
-flags.DEFINE_integer("seed", 42, "Random seed.")
-flags.DEFINE_integer(
-    "n_samples", None, "Number of patients to keep (defaults to `config.N_SAMPLES`)."
-)
-flags.DEFINE_integer(
-    "n_components",
-    None,
-    "Number of latent classes (defaults to `config.NETWORK_SIZE[-1]`).",
-)
 config_flags.DEFINE_config_file(
     "config",
-    default=str(Path(__file__).parent / "configs" / "hyperparams_flat.py"),
+    default=str(Path(__file__).parent / "configs" / "hyperparams.py"),
     help_string="Training configuration.",
     lock_config=True,
 )
@@ -86,35 +79,25 @@ def lca_profile_perplexity(x, γ, w_present):
 
 def main(_):
     cfg = FLAGS.config
-    n_samples = FLAGS.n_samples if FLAGS.n_samples is not None else cfg.N_SAMPLES
-    n_components = (
-        FLAGS.n_components
-        if FLAGS.n_components is not None
-        else cfg.NETWORK_SIZE[-1]
-    )
-
     schema, x_train_a, x_train_b = load_train_holdout_subset(
         Path(FLAGS.dataset),
-        seed=FLAGS.seed,
-        n_samples=n_samples,
-        test_size=cfg.TEST_SIZE,
+        seed=cfg.SEED,
+        m_samples=cfg.M_SAMPLES,
     )
     df_train_a = pytree_to_dataframe(x_train_a, schema)
     df_train_b = pytree_to_dataframe(x_train_b, schema)
     df_train_berno_a = counts_to_bernoulli_nan(df_train_a)
     df_train_berno_b = counts_to_bernoulli_nan(df_train_b)
     logging.info(
-        f"Hold-out split: {tree_len(x_train_a)} patients, "
-        f"{df_train_berno_a.shape[1]} Bernoulli channels, "
-        f"missing(A)={df_train_berno_a.isna().mean().mean():.3f}, "
-        f"missing(B)={df_train_berno_b.isna().mean().mean():.3f}."
+        f"Missing fraction: split A={df_train_berno_a.isna().mean().mean():.3f}, "
+        f"split B={df_train_berno_b.isna().mean().mean():.3f}."
     )
 
     latent_class_analysis = StepMix(
-        n_components=n_components,
+        n_components=cfg.NETWORK_SIZE[-1],
         measurement="bernoulli_nan",
         verbose=1,
-        random_state=FLAGS.seed,
+        random_state=cfg.SEED,
         n_init=1,  # Similar to omninomial belief network.
         max_iter=1_000,
     )

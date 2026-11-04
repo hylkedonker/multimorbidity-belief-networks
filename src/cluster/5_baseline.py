@@ -8,10 +8,12 @@ training split `X^A` is:
 
 Hold-out perplexity is evaluated from the posterior predictive distribution:
 
-    p(X_i^B | X^A) = E_{p(w | X^A)}[ Π_{f ∈ B_i} w_{f, x_{if}^B} ].
+    p(X_i^B | X^A) = E_{p(w | X^A)}[ Π_{f ∈ B_i} w_{f, x_{if}^B} ],
+
+where `B_i` is the set of held-out channels observed for patient `i` in `X_i^B`.
 
 Example:
-    python3 5_baseline.py --seed=42
+    python3 5_baseline.py
 """
 
 from pathlib import Path
@@ -22,13 +24,13 @@ jax.config.update("jax_enable_x64", True)
 
 from absl import app, flags, logging
 from flax import nnx
-from jax import random, tree, vmap
-from jax.scipy.special import logsumexp
+from jax import random, tree
 import jax.numpy as jnp
 from ml_collections import config_flags
 
+from metrics import predictive_perplexity
 from trainer import load_train_holdout_subset
-from tree_utils import sample_dirichlet_pytree, sum_leaves, tree_len
+from tree_utils import sample_dirichlet_pytree, tree_len
 
 
 FLAGS = flags.FLAGS
@@ -37,40 +39,12 @@ flags.DEFINE_string(
     str(Path(__file__).parent.parent.parent / "artifacts" / "1_classify"),
     "Path to the dataset directory.",
 )
-flags.DEFINE_integer("seed", 42, "Random seed.")
-flags.DEFINE_integer(
-    "n_posterior_samples",
-    32,
-    "Number of Monte Carlo draws `w^{(s)} ~ p(w | X^A)`.",
-)
 config_flags.DEFINE_config_file(
     "config",
-    default=str(Path(__file__).parent / "configs" / "hyperparams_flat.py"),
+    default=str(Path(__file__).parent / "configs" / "hyperparams.py"),
     help_string="Training configuration.",
     lock_config=True,
 )
-
-
-def _profile_log_likelihood(x, h, w):
-    """Per-patient log-likelihood `ln Π_f (h_i w_f)_{x_if}` for one draw `(h, w)`."""
-
-    def channel_log_lik(xj, wj):
-        log_probs = jnp.log(h @ wj)
-        log_probs = jnp.where(jnp.isneginf(log_probs) & (xj == 0.0), 0.0, log_probs)
-        return jnp.sum(xj * log_probs, axis=-1)
-
-    return sum_leaves(tree.map(channel_log_lik, x, w))
-
-
-def predictive_perplexity(x, h_samples, w_samples):
-    """Posterior predictive perplexity `exp(-Σ_i ln (1/S Σ_s L_i^{(s)}) / N)`."""
-    S = len(h_samples)
-    log_lik_draws = vmap(lambda h, w: _profile_log_likelihood(x, h, w))(
-        h_samples, w_samples
-    )
-    log_pred = logsumexp(log_lik_draws, axis=0) - jnp.log(S)
-    n_total = sum_leaves(tree.map(jnp.sum, x))
-    return jnp.exp(-jnp.sum(log_pred) / n_total)
 
 
 def main(_):
@@ -80,23 +54,21 @@ def main(_):
 
     _schema, x_train_a, x_train_b = load_train_holdout_subset(
         Path(FLAGS.dataset),
-        seed=FLAGS.seed,
-        n_samples=cfg.N_SAMPLES,
-        test_size=cfg.TEST_SIZE,
+        seed=cfg.SEED,
+        m_samples=cfg.M_SAMPLES,
     )
     x_train_a = nnx.State(x_train_a)
     x_train_b = nnx.State(x_train_b)
     m_train = tree_len(x_train_a)
-    n_channels = len(tree.leaves(x_train_a.to_pure_dict()))
-    logging.info(f"Hold-out split: {m_train} patients, {n_channels} Bernoulli channels.")
 
     # Conjugate Dirichlet posterior: β_f = η + Σ_i x_{if}^A, shape (1, n_f).
     betas = tree.map(lambda x: cfg.ETA_1 + jnp.sum(x, axis=0, keepdims=True), x_train_a)
 
-    rngs = nnx.Rngs(FLAGS.seed)
+    rngs = nnx.Rngs(cfg.SEED)
     _, key_w = random.split(rngs())
-    h_samples = jnp.ones((FLAGS.n_posterior_samples, m_train, 1))
-    w_samples = sample_dirichlet_pytree(key_w, betas, FLAGS.n_posterior_samples)
+    S_posterior_samples = cfg.S_POSTERIOR_SAMPLES
+    h_samples = jnp.ones((S_posterior_samples, m_train, 1))
+    w_samples = sample_dirichlet_pytree(key_w, betas, S_posterior_samples)
 
     pp_train = predictive_perplexity(x_train_a, h_samples, w_samples)
     pp_holdout = predictive_perplexity(x_train_b, h_samples, w_samples)

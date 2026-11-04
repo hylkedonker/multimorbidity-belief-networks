@@ -46,6 +46,23 @@ jobs:
       link_latest: ${{ steps.meta.outputs.link_latest }}
       tags: ${{ steps.meta.outputs.tags }}
     steps:
+      # ubuntu-latest has about 14 GB free. ghcr.io/nvidia/jax:jax unpacks the
+      # CUDA toolkit, so drop the preinstalled SDKs before BuildKit extracts it.
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost \
+            /usr/local/share/powershell \
+            /usr/share/swift
+          sudo docker image prune --all --force
+          df -h /
+
       - uses: actions/checkout@v4
 
       - id: meta

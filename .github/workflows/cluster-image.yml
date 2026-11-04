@@ -147,7 +147,7 @@ jobs:
           EOF
           chmod 600 "${HOME}/.ssh/config"
           printf '%s\n' \
-            '@cert-authority foyer*,*vaxtron* ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOUth7HlHn/qVcSlSXFxRdNxtccKnrh0hsWuo4m3FamK UMCG HPC Development CA for nibbler, reused for vaxtron' \
+            '@cert-authority foyer*,*vaxtron* ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILfs1tLiyQuOTdyV696pDjY9MhaejceB2/vZYN/6abVE foyer and vaxtron host CA' \
             > "${HOME}/.ssh/known_hosts"
 
       - name: Pull the image on Vaxtron

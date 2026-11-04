@@ -13,7 +13,7 @@ Hold-out perplexity is evaluated from the posterior predictive distribution:
 where `B_i` is the set of held-out channels observed for patient `i` in `X_i^B`.
 
 Example:
-    python3 5_baseline.py
+    python3 05_baseline.py
 """
 
 from pathlib import Path

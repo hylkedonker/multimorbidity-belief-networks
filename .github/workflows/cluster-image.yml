@@ -1,0 +1,180 @@
+# Build the CUDA image and pull it onto Vaxtron as an Apptainer SIF.
+#
+# Project root (HPC layout):
+#   /groups/umcg-integralezorg/tmp04/umcg-hcdonker/clankers/multimorbidity-belief-networks
+#     apptainer/{images,cache,tmp}
+#     jobs/
+#     logs/
+#     runs/
+#     jobs/input/train.parquet        # rsync'd by hand; not deployed by this workflow
+#
+# Repository secret:
+#   CLUSTER_SSH_PRIVATE_KEY  ed25519 key accepted by foyer+vaxtron as umcg-hcdonker
+#
+# Push to main builds, pushes ghcr.io/<owner>/multimorbidity-belief-networks/cuda:<sha>,
+# and sbatch --wait the pull. workflow_dispatch does the same from any branch.
+# Set submit_ablation to also queue the GPU sweep. That sweep does not block CI.
+
+name: cluster-image
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile.cuda
+      - .dockerignore
+      - src/cluster/**
+      - assets/**
+      - scripts/compute-cluster/**
+      - .github/workflows/cluster-image.yml
+  workflow_dispatch:
+    inputs:
+      submit_ablation:
+        description: Queue the GPU ablation sweep after the SIF exists
+        type: boolean
+        default: false
+
+concurrency:
+  group: cluster-image-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/hylkedonker/multimorbidity-belief-networks/cuda
+  PROJECT_ROOT: /groups/umcg-integralezorg/tmp04/umcg-hcdonker/clankers/multimorbidity-belief-networks
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    outputs:
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+      tag: ${{ steps.meta.outputs.tag }}
+      link_latest: ${{ steps.meta.outputs.link_latest }}
+      tags: ${{ steps.meta.outputs.tags }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: meta
+        run: |
+          set -euo pipefail
+          short="${GITHUB_SHA::8}"
+          slug="$(printf '%s' "${GITHUB_REF_NAME}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')"
+          day="$(date -u +%Y%m%d)"
+          link_latest=0
+          if [ "${GITHUB_REF}" = "refs/heads/main" ]; then
+            link_latest=1
+          fi
+          {
+            echo "short_sha=${short}"
+            echo "tag=${day}-${slug}-${short}"
+            echo "link_latest=${link_latest}"
+            echo "tags<<EOF"
+            echo "${IMAGE}:${short}"
+            if [ "${link_latest}" = "1" ]; then
+              echo "${IMAGE}:latest"
+            fi
+            echo "EOF"
+          } >> "${GITHUB_OUTPUT}"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.cuda
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ steps.meta.outputs.tags }}
+
+  deploy:
+    needs: docker
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require cluster SSH key
+        env:
+          CLUSTER_SSH_PRIVATE_KEY: ${{ secrets.CLUSTER_SSH_PRIVATE_KEY }}
+        run: |
+          if [ -z "${CLUSTER_SSH_PRIVATE_KEY}" ]; then
+            echo "Add repository secret CLUSTER_SSH_PRIVATE_KEY before this job can reach foyer+vaxtron."
+            exit 1
+          fi
+
+      - name: Configure SSH
+        env:
+          CLUSTER_SSH_PRIVATE_KEY: ${{ secrets.CLUSTER_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 "${HOME}/.ssh" "${HOME}/.ssh/tmp"
+          printf '%s\n' "${CLUSTER_SSH_PRIVATE_KEY}" > "${HOME}/.ssh/id_ed25519"
+          chmod 600 "${HOME}/.ssh/id_ed25519"
+          cat > "${HOME}/.ssh/config" << 'EOF'
+          Host foyer*
+            User umcg-hcdonker
+            IdentityFile ~/.ssh/id_ed25519
+            IdentitiesOnly yes
+            PasswordAuthentication no
+            ServerAliveInterval 60
+            ServerAliveCountMax 5
+            ControlMaster auto
+            ControlPath ~/.ssh/tmp/%C
+            ControlPersist 1m
+          Host foyer
+            HostName foyer.hpc.rug.nl
+            HostKeyAlias foyer
+          Host foyer+*
+            ProxyCommand ssh -x -q %r@$(echo %h | sed 's/+[^+]*$//') -W $(echo %h | sed 's/^[^+]*+//'):%p
+          EOF
+          chmod 600 "${HOME}/.ssh/config"
+          printf '%s\n' \
+            '@cert-authority foyer*,*vaxtron* ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOUth7HlHn/qVcSlSXFxRdNxtccKnrh0hsWuo4m3FamK UMCG HPC Development CA for nibbler, reused for vaxtron' \
+            > "${HOME}/.ssh/known_hosts"
+
+      - name: Pull the image on Vaxtron
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.repository_owner }}
+          TAG: ${{ needs.docker.outputs.tag }}
+          LINK_LATEST: ${{ needs.docker.outputs.link_latest }}
+        run: |
+          set -euo pipefail
+          echo "TAG=${TAG}"
+          echo "SIF=${PROJECT_ROOT}/apptainer/images/multimorbidity-belief-networks_${TAG}_cuda.sif"
+          ssh -o BatchMode=yes foyer+vaxtron \
+            "mkdir --parents '${PROJECT_ROOT}/jobs' '${PROJECT_ROOT}/logs' '${PROJECT_ROOT}/runs' '${PROJECT_ROOT}/apptainer'"
+          umask 077
+          printf '%s\n' "${GHCR_USER}" > /tmp/ghcr_user
+          printf '%s' "${GHCR_TOKEN}" > /tmp/ghcr_token
+          scp -o BatchMode=yes /tmp/ghcr_user "foyer+vaxtron:${PROJECT_ROOT}/apptainer/.ghcr_user"
+          scp -o BatchMode=yes /tmp/ghcr_token "foyer+vaxtron:${PROJECT_ROOT}/apptainer/.ghcr_token"
+          rm -f /tmp/ghcr_user /tmp/ghcr_token
+          ssh -o BatchMode=yes foyer+vaxtron \
+            "chmod 600 '${PROJECT_ROOT}/apptainer/.ghcr_user' '${PROJECT_ROOT}/apptainer/.ghcr_token'"
+          rsync --archive \
+            scripts/compute-cluster/pull_to_compute_cluster.sh \
+            "foyer+vaxtron:${PROJECT_ROOT}/jobs/submit-apptainer-${TAG}.sh"
+          rsync --archive \
+            scripts/compute-cluster/ablation_job.sh \
+            "foyer+vaxtron:${PROJECT_ROOT}/jobs/ablation-${TAG}.sh"
+          ssh -o BatchMode=yes foyer+vaxtron \
+            "chmod +x '${PROJECT_ROOT}/jobs/submit-apptainer-${TAG}.sh' '${PROJECT_ROOT}/jobs/ablation-${TAG}.sh' && sbatch --wait '${PROJECT_ROOT}/jobs/submit-apptainer-${TAG}.sh' '${TAG}' '${LINK_LATEST}'"
+
+      - name: Queue the GPU ablation
+        if: github.event_name == 'workflow_dispatch' && inputs.submit_ablation
+        env:
+          TAG: ${{ needs.docker.outputs.tag }}
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes foyer+vaxtron \
+            "sbatch '${PROJECT_ROOT}/jobs/ablation-${TAG}.sh' '${TAG}'"

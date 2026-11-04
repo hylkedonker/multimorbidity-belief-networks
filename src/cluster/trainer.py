@@ -175,6 +175,18 @@ def build_unamortized(key, X_train: PyTree, config: ConfigDict, prior_eta1=None)
     return model
 
 
+def build_flat_amortized(key, X_train: PyTree, config: ConfigDict, prior_eta1=None):
+    """Shallow network without hyperprior, with amortizing inference network."""
+    rngs = nnx.Rngs(key)
+    shallow_config = ConfigDict(config)
+    shallow_config.update(NETWORK_SIZE=(config.NETWORK_SIZE[-1],))
+    model = build_model(rngs.params(), X_train, shallow_config, prior_eta1=prior_eta1)
+    model.cap_layer = FlatTopLayer(
+        a_0=config.E_0 / config.F_0, n_components=config.NETWORK_SIZE[-1]
+    )
+    return model
+
+
 def build_teacher(key, X_train: PyTree, config: ConfigDict, prior_eta1=None):
     """Shallow network without hyperprior and amortizer."""
     model = build_unamortized(key, X_train, config, prior_eta1=prior_eta1)

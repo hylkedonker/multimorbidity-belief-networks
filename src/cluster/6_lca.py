@@ -1,4 +1,4 @@
-"""Fit StepMix Bernoulli LCA on the same 10,000-patient hold-out split as `6_flat.py`.
+"""Fit StepMix Bernoulli LCA on the hold-out split.
 
 Train on `X_train_A` and evaluate patient-profile perplexity on `X_train_B` using
 class responsibilities `γ_ik = p(z_i = k | X_i^A, θ̂)` from the training split only:
@@ -6,7 +6,7 @@ class responsibilities `γ_ik = p(z_i = k | X_i^A, θ̂)` from the training spli
     p_LCA(X_i^B | X_i^A, θ̂) = Σ_k γ_ik Π_{f ∈ B_i} ŵ_{kf, x_if^B}.
 
 Example:
-    python3 5_lca.py --seed=42
+    python3 6_lca.py --seed=42
 """
 
 from pathlib import Path
@@ -19,6 +19,7 @@ from absl import app, flags, logging
 from jax import tree
 import jax.numpy as jnp
 from jax.scipy.special import logsumexp
+from ml_collections import config_flags
 import numpy as np
 import pandas as pd
 from stepmix.stepmix import StepMix
@@ -34,9 +35,21 @@ flags.DEFINE_string(
     str(Path(__file__).parent.parent.parent / "artifacts" / "1_classify"),
     "Path to the dataset directory.",
 )
-flags.DEFINE_integer("seed", 42, "Random seed (must match `6_flat.py`).")
-flags.DEFINE_integer("n_samples", 10_000, "Number of patients to keep.")
-flags.DEFINE_integer("n_components", 6, "Number of latent classes.")
+flags.DEFINE_integer("seed", 42, "Random seed.")
+flags.DEFINE_integer(
+    "n_samples", None, "Number of patients to keep (defaults to `config.N_SAMPLES`)."
+)
+flags.DEFINE_integer(
+    "n_components",
+    None,
+    "Number of latent classes (defaults to `config.NETWORK_SIZE[-1]`).",
+)
+config_flags.DEFINE_config_file(
+    "config",
+    default=str(Path(__file__).parent / "configs" / "hyperparams_flat.py"),
+    help_string="Training configuration.",
+    lock_config=True,
+)
 
 
 def counts_to_bernoulli_nan(df: pd.DataFrame) -> pd.DataFrame:
@@ -55,7 +68,7 @@ def lca_profile_perplexity(x, γ, w_present):
 
     Args:
         x: Count pytree with `(m, 2)` leaves (`0` absent, `1` present).
-        gamma: Class responsibilities `p(z_i = k | X_i^A)` of shape `(m, K)`.
+        γ: Class responsibilities `p(z_i = k | X_i^A)` of shape `(m, K)`.
         w_present: Class-conditional presence probabilities of shape `(K, F)`.
 
     Returns:
@@ -72,11 +85,19 @@ def lca_profile_perplexity(x, γ, w_present):
 
 
 def main(_):
+    cfg = FLAGS.config
+    n_samples = FLAGS.n_samples if FLAGS.n_samples is not None else cfg.N_SAMPLES
+    n_components = (
+        FLAGS.n_components
+        if FLAGS.n_components is not None
+        else cfg.NETWORK_SIZE[-1]
+    )
+
     schema, x_train_a, x_train_b = load_train_holdout_subset(
         Path(FLAGS.dataset),
         seed=FLAGS.seed,
-        n_samples=FLAGS.n_samples,
-        test_size=0.5,
+        n_samples=n_samples,
+        test_size=cfg.TEST_SIZE,
     )
     df_train_a = pytree_to_dataframe(x_train_a, schema)
     df_train_b = pytree_to_dataframe(x_train_b, schema)
@@ -90,7 +111,7 @@ def main(_):
     )
 
     latent_class_analysis = StepMix(
-        n_components=FLAGS.n_components,
+        n_components=n_components,
         measurement="bernoulli_nan",
         verbose=1,
         random_state=FLAGS.seed,

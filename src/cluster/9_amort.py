@@ -1,14 +1,16 @@
-"""Train a single-layer belief network with hyperpriors on the hidden units.
+"""Train an amortized belief network with the literature emission prior.
 
-Extends `6_flat.py` by restoring `CapLayer` (`c ~ Gam(e_0, f_0)`,
-`r ~ Dir(γ_0 / K)`, `h_i ~ Dir(c r)`) while keeping per-patient parameters
-(`FixedParameters`) instead of an amortizing MLP. Hold-out perplexity is
-evaluated from the posterior predictive distribution:
+Replaces the per-patient parameters (`FixedParameters`) of `8_prior.py` with
+an amortizing MLP while keeping the uniform Dirichlet prior `h_i ~ Dir(1)`
+(`FlatTopLayer` with `a_0 = E_0 / F_0 = K`, no `CapLayer`) and the
+literature-derived weight prior `w_{kf} ~ Dir(η_{kf})`. Trained directly on the
+ELBO without teacher-student distillation. Hold-out perplexity is evaluated
+from the posterior predictive distribution:
 
     p_BN(X_i^B | X_i^A) = E_{q(h_i | X_i^A) q(w)}[ Π_{f ∈ B_i} (h_i w_f)_{x_if^B} ].
 
 Example:
-    python3 7_cap.py --seed=42
+    python3 9_amort.py --seed=42
 """
 
 from pathlib import Path
@@ -20,18 +22,19 @@ jax.config.update("jax_enable_x64", True)
 from absl import app, flags, logging
 from flax import nnx
 from jax import random, tree, vmap
-from jax.nn import softmax
 from jax.scipy.special import logsumexp
 import jax.numpy as jnp
 from ml_collections import config_flags
 
 from trainer import (
     assert_finite,
-    build_unamortized,
+    build_flat_amortized,
+    get_cluster_prior,
     load_train_holdout_subset,
     train_teacher,
 )
 from tree_utils import sample_dirichlet_pytree, sum_leaves, tree_len
+from utils import dataframe_to_pytree, pytree_to_dataframe
 
 
 FLAGS = flags.FLAGS
@@ -88,22 +91,36 @@ def predictive_perplexity(x, h_samples, w_samples):
     return jnp.exp(-jnp.sum(log_pred) / n_total)
 
 
+def _literature_eta(schema, x_train, n_components: int):
+    """Cluster-based Dirichlet prior `η` aligned to the training schema."""
+    n_extra_clusters = n_components - 6
+    assert n_extra_clusters >= 0
+    df_train = pytree_to_dataframe(x_train, schema)
+    prior = get_cluster_prior(n_extra_clusters)
+    prior = prior[df_train.columns]
+    eta, schema_prior = dataframe_to_pytree(prior)
+    assert tree.all(tree.map(lambda x, y: jnp.all(x == y), schema, schema_prior))
+    return nnx.State(eta)
+
+
 def main(_):
     cfg = FLAGS.config
     logging.info(f"Hyperparameters:\n{cfg}")
+    n_components = cfg.NETWORK_SIZE[-1]
     a_0 = cfg.E_0 / cfg.F_0
     logging.info(
-        f"CapLayer teacher: η={cfg.ETA_1}, E[c]={a_0:g} "
-        f"(E_0={cfg.E_0:g}, F_0={cfg.F_0:g}), γ_0={cfg.GAMMA_0:g}, "
-        f"K={cfg.NETWORK_SIZE[-1]}"
+        f"Amortized flat-top model: a_0={a_0:g} "
+        f"(E_0={cfg.E_0:g}, F_0={cfg.F_0:g}), K={n_components}, "
+        f"amortize={cfg.AMORTIZE_NETWORK}"
     )
 
-    _schema, x_train_a, x_train_b = load_train_holdout_subset(
+    schema, x_train_a, x_train_b = load_train_holdout_subset(
         Path(FLAGS.dataset),
         seed=FLAGS.seed,
         n_samples=cfg.N_SAMPLES,
         test_size=cfg.TEST_SIZE,
     )
+    eta = _literature_eta(schema, x_train_a, n_components)
     x_train_a = nnx.State(x_train_a)
     x_train_b = nnx.State(x_train_b)
     n_channels = len(tree.leaves(x_train_a.to_pure_dict()))
@@ -113,29 +130,26 @@ def main(_):
     )
 
     rngs = nnx.Rngs(FLAGS.seed)
-    teacher = build_unamortized(rngs.params(), x_train_a, cfg, prior_eta1=cfg.ETA_1)
-    logging.info("Start training CapLayer teacher model.")
-    train_teacher(rngs(), teacher, x_train_a, cfg.TEACHER)
-    assert_finite(teacher)
+    model = build_flat_amortized(rngs.params(), x_train_a, cfg, prior_eta1=eta)
+    logging.info("Start training amortized model.")
+    train_teacher(rngs(), model, x_train_a, cfg.AMORTIZED)
+    assert_finite(model)
 
     # Membership from the training split only; do not pass `x_train_b`.
     h_samples, w_samples = _sample_posterior(
-        rngs(), teacher, x_train_a, FLAGS.n_posterior_samples
+        rngs(), model, x_train_a, FLAGS.n_posterior_samples
     )
     pp_train = predictive_perplexity(x_train_a, h_samples, w_samples)
     pp_holdout = predictive_perplexity(x_train_b, h_samples, w_samples)
 
-    hidden = teacher.transform(x_train_a)
+    hidden = model.transform(x_train_a)
     mean_max_p = hidden.max(axis=-1).mean()
     entropy = -(hidden * jnp.log(hidden + 1e-15)).sum(axis=-1).mean()
-    c_mean = jnp.exp(teacher.cap_layer.ln_c_a - teacher.cap_layer.ln_c_b)
-    r_mean = softmax(teacher.cap_layer.ln_r_conc)
 
     logging.info(
-        f"Teacher cap prior: train/perplexity={pp_train:.4f}; "
+        f"Amortized flat prior: train/perplexity={pp_train:.4f}; "
         f"holdout/perplexity={pp_holdout:.4f}; "
-        f"mean_max_p={mean_max_p:.3f}; H[h]={entropy:.3f}; "
-        f"E_q[c]={c_mean:.4g}; E_q[r]={r_mean}"
+        f"mean_max_p={mean_max_p:.3f}; H[h]={entropy:.3f}"
     )
 
 

@@ -1,13 +1,15 @@
-"""Train a single-layer belief network with uniform Dirichlet priors.
+"""Train an unamortized belief network with the literature emission prior.
 
-Priors on both emissions and patient mixtures are uniform on the simplex:
-`w_{kf} ~ Dir(1)` (`η_1 = 1`) and `h_i ~ Dir(1)` (`a_0 = E_0 / F_0 = K`).
-Hold-out perplexity is evaluated from the posterior predictive distribution:
+Uses the uniform Dirichlet prior `h_i ~ Dir(1)` (`a_0 = E_0 / F_0 = K`) for
+patient mixtures (`FixedParameters`, no `CapLayer`), and the literature-derived
+cluster prior `w_{kf} ~ Dir(η_{kf})` (total pseudo-count of two per channel)
+from `get_cluster_prior`. Hold-out perplexity is evaluated from the posterior
+predictive distribution:
 
     p_BN(X_i^B | X_i^A) = E_{q(h_i | X_i^A) q(w)}[ Π_{f ∈ B_i} (h_i w_f)_{x_if^B} ].
 
 Example:
-    python3 6_flat.py --seed=42
+    python3 8_prior.py --seed=42
 """
 
 from pathlib import Path
@@ -26,10 +28,12 @@ from ml_collections import config_flags
 from trainer import (
     assert_finite,
     build_teacher,
+    get_cluster_prior,
     load_train_holdout_subset,
     train_teacher,
 )
 from tree_utils import sample_dirichlet_pytree, sum_leaves, tree_len
+from utils import dataframe_to_pytree, pytree_to_dataframe
 
 
 FLAGS = flags.FLAGS
@@ -86,21 +90,35 @@ def predictive_perplexity(x, h_samples, w_samples):
     return jnp.exp(-jnp.sum(log_pred) / n_total)
 
 
+def _literature_eta(schema, x_train, n_components: int):
+    """Cluster-based Dirichlet prior `η` aligned to the training schema."""
+    n_extra_clusters = n_components - 6
+    assert n_extra_clusters >= 0
+    df_train = pytree_to_dataframe(x_train, schema)
+    prior = get_cluster_prior(n_extra_clusters)
+    prior = prior[df_train.columns]
+    eta, schema_prior = dataframe_to_pytree(prior)
+    assert tree.all(tree.map(lambda x, y: jnp.all(x == y), schema, schema_prior))
+    return nnx.State(eta)
+
+
 def main(_):
     cfg = FLAGS.config
     logging.info(f"Hyperparameters:\n{cfg}")
+    n_components = cfg.NETWORK_SIZE[-1]
     a_0 = cfg.E_0 / cfg.F_0
     logging.info(
-        f"Flat-prior teacher: η={cfg.ETA_1}, a_0={a_0:g} "
-        f"(E_0={cfg.E_0:g}, F_0={cfg.F_0:g}), K={cfg.NETWORK_SIZE[-1]}"
+        f"Literature-prior flat teacher: a_0={a_0:g} "
+        f"(E_0={cfg.E_0:g}, F_0={cfg.F_0:g}), K={n_components}"
     )
 
-    _schema, x_train_a, x_train_b = load_train_holdout_subset(
+    schema, x_train_a, x_train_b = load_train_holdout_subset(
         Path(FLAGS.dataset),
         seed=FLAGS.seed,
         n_samples=cfg.N_SAMPLES,
         test_size=cfg.TEST_SIZE,
     )
+    eta = _literature_eta(schema, x_train_a, n_components)
     x_train_a = nnx.State(x_train_a)
     x_train_b = nnx.State(x_train_b)
     n_channels = len(tree.leaves(x_train_a.to_pure_dict()))
@@ -110,7 +128,7 @@ def main(_):
     )
 
     rngs = nnx.Rngs(FLAGS.seed)
-    teacher = build_teacher(rngs.params(), x_train_a, cfg, prior_eta1=cfg.ETA_1)
+    teacher = build_teacher(rngs.params(), x_train_a, cfg, prior_eta1=eta)
     logging.info("Start training teacher model.")
     train_teacher(rngs(), teacher, x_train_a, cfg.TEACHER)
     assert_finite(teacher)
@@ -127,7 +145,7 @@ def main(_):
     entropy = -(hidden * jnp.log(hidden + 1e-15)).sum(axis=-1).mean()
 
     logging.info(
-        f"Teacher flat prior: train/perplexity={pp_train:.4f}; "
+        f"Teacher literature weight prior: train/perplexity={pp_train:.4f}; "
         f"holdout/perplexity={pp_holdout:.4f}; "
         f"mean_max_p={mean_max_p:.3f}; H[h]={entropy:.3f}"
     )

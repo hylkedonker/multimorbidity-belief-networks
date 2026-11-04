@@ -20,10 +20,11 @@ def get_config() -> ConfigDict:
             "USE_CLUSTER_PRIOR": False,
             "ETA_1": 1.0,
             "ETA_2": 2.0 / n_components,
-            "GAMMA_0": 1.0,
+            "GAMMA_0": float(n_components),
             "E_0": n_components,
             "F_0": 1.0,
             "N_PARTICLES": 32,
             "TEACHER": ConfigDict({"LEARNING_RATE": 0.05, "NUM_EPOCHS": 2_000}),
+            "AMORTIZED": ConfigDict({"LEARNING_RATE": 0.01, "NUM_EPOCHS": 2_000}),
         }
     )

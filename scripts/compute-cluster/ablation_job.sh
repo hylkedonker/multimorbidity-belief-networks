@@ -38,7 +38,7 @@ if [ -z "${tag}" ]; then
 	exit 1
 fi
 
-scripts=(5_baseline.py 6_lca.py 7_flat.py 8_prior.py 9_amort.py 10_cap.py)
+scripts=(05_baseline.py 06_lca.py 07_flat.py 08_prior.py 09_amort.py 10_cap.py)
 sizes=(16 32 64 128 256 512 1024 2048 4096 8192 16384 32146)
 n_sizes="${#sizes[@]}"
 task_id="${SLURM_ARRAY_TASK_ID:-0}"
@@ -52,7 +52,7 @@ run_dir="${PROJECT_ROOT}/runs/${tag}/${stem}/n${size}"
 
 echo "TAG=${tag}"
 echo "SCRIPT=${script}"
-echo "N_SAMPLES=${size}"
+echo "M_SAMPLES=${size}"
 echo "SIF=${sif}"
 echo "DATA=${data_dir}"
 echo "RUNLOG=${run_dir}/run.log"
@@ -85,5 +85,5 @@ apptainer exec \
 	--nv \
 	--env JAX_ENABLE_X64=True \
 	"${sif}" \
-	sh -c "ulimit -n 4096 && python3 '/app/src/cluster/${script}' --seed=42 --dataset=/data --config.N_SAMPLES='${size}'" \
+	sh -c "ulimit -n 4096 && python3 '/app/src/cluster/${script}' --dataset=/data --config.M_SAMPLES='${size}'" \
 	2>&1 | tee "${run_dir}/run.log"

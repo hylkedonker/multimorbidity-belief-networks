@@ -1,13 +1,13 @@
 """Draw the 4x4 prior-dial marginal sparkbar matrix figure.
 
-Reads `marginal.tsv` files produced across the 4x4 grid of cohort sizes
-`m ∈ {16, 128, 2048, 32146}` and prior pseudo-counts `η_0 ∈ {0.125, 2, 256, 32768}`,
-and renders a compact 4x4 small-multiple sparkbar matrix
-(`dial_marginal_grid.{pdf,svg,eps,png}`) sized for inclusion in the PMLR
-manuscript.
+Reads `marginal.tsv` files from the 4x4 grid of cohort sizes
+`m ∈ {16, 128, 2048, 32146}` and prior pseudo-counts
+`η_0 ∈ {0.125, 2, 256, 32768}`, pools posterior draws across the `n_best`
+highest training-set ELBO runs in each cell, and renders a compact 4x4
+small-multiple sparkbar matrix (`dial_marginal_grid.{pdf,svg,eps,png}`).
 
 Example:
-    python3 11_dial_figures.py --output=artifacts/11_dial_figures --runs=artifacts/10_dial
+    python3 11_dial_figures.py --output=artifacts/11_dial_figures --runs=artifacts/10_dial --n-best=10
 """
 
 import argparse
@@ -93,6 +93,49 @@ def require_dial_grid(df: pd.DataFrame) -> None:
     assert not missing, f"Missing (patients, pseudo_counts) cells: {missing}"
 
 
+def pool_best_runs(df: pd.DataFrame, n_best: int = 10) -> pd.DataFrame:
+    """Pool posterior draws from the `n_best` highest-ELBO runs per `(m, η_0)` cell.
+
+    Selects the `n_best` seeds with the highest training-set `elbo` in each
+    `(patients, pseudo_counts)` cell, pools their posterior category-presence
+    draws, and computes the posterior mean and 95% credible interval (`lower`,
+    `upper`) across the pooled draws.
+
+    Args:
+        df: Combined posterior marginal draws from `collect_dial_runs`.
+        n_best: Number of top-ELBO runs to pool in each `(m, η_0)` cell.
+
+    Returns:
+        Summary DataFrame with columns `patients`, `pseudo_counts`, `cluster`,
+        `category`, `mean`, `lower`, `upper`.
+    """
+    assert n_best >= 1, f"n_best must be >= 1, got {n_best}"
+    run_cols = ["patients", "pseudo_counts", "seed"]
+    cell_cols = ["patients", "pseudo_counts"]
+
+    run_scores = (
+        df.groupby(run_cols, as_index=False)["elbo"]
+        .first()
+        .sort_values(
+            ["patients", "pseudo_counts", "elbo", "seed"],
+            ascending=[True, True, False, True],
+        )
+    )
+    best_runs = run_scores.groupby(cell_cols).head(n_best)[run_cols]
+    df_best = df.merge(best_runs, on=run_cols, how="inner")
+
+    categories = list(CATEGORIES)
+    grouped = df_best.groupby(["patients", "pseudo_counts", "cluster"])[categories]
+    means = grouped.mean().stack().rename("mean")
+    lowers = grouped.quantile(0.025).stack().rename("lower")
+    uppers = grouped.quantile(0.975).stack().rename("upper")
+    return (
+        pd.concat([means, lowers, uppers], axis=1)
+        .rename_axis(index=["patients", "pseudo_counts", "cluster", "category"])
+        .reset_index()
+    )
+
+
 def plot_sparkbar_matrix(df: pd.DataFrame, output_path: Path) -> None:
     r"""Render the 4x4 sparkbar matrix of 6-cluster marginal disease profiles.
 
@@ -100,8 +143,8 @@ def plot_sparkbar_matrix(df: pd.DataFrame, output_path: Path) -> None:
     in PMLR format), typography renders at `8`–`10` pt to match the manuscript.
 
     Args:
-        df: Combined marginal DataFrame with columns `patients`, `pseudo_counts`,
-            `cluster`, `category`, `mean`, `lower`, `upper`, `prevalence`.
+        df: Summary DataFrame with columns `patients`, `pseudo_counts`,
+            `cluster`, `category`, `mean`, `lower`, `upper`.
         output_path: Destination stem (writes `.png`, `.pdf`, `.svg`, and `.eps`).
     """
     n_rows = len(DIAL_PSEUDO_COUNTS)
@@ -282,16 +325,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=Path,
         help="Output directory for dial_marginal_grid.{png,pdf,svg,eps}.",
     )
+    parser.add_argument(
+        "--n-best",
+        default=10,
+        type=int,
+        help="Number of highest training-set ELBO runs to pool in each cell.",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Collect dial runs and draw the 4x4 sparkbar matrix."""
+    """Pool the best dial runs and draw the 4x4 sparkbar matrix."""
     args = parse_args(argv)
     df = collect_dial_runs(args.runs)
-    require_dial_grid(df)
+    pooled = pool_best_runs(df, n_best=args.n_best)
+    require_dial_grid(pooled)
     args.output.mkdir(parents=True, exist_ok=True)
-    plot_sparkbar_matrix(df, args.output / "dial_marginal_grid")
+    plot_sparkbar_matrix(pooled, args.output / "dial_marginal_grid")
 
 
 if __name__ == "__main__":

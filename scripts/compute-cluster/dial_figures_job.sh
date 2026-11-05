@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Draw the 4x4 prior-dial figure after the `10_dial.py` runs exist.
+# Draw the 4x4 prior-dial figure after the `10_dial.py` restarts exist.
 #
 # Separate from the GPU array. Usage (on Vaxtron):
 #
@@ -7,7 +7,8 @@
 #
 # `tag` selects the image and the output directory
 # ${PROJECT_ROOT}/runs/<tag>/11_dial_figures/. Each run directory contains
-# `**/marginal.tsv` files written by `10_dial.py`.
+# `m<m>_eta<eta>/seed<s>/marginal.tsv` files written by `10_dial.py`. The figure
+# pools the 10 highest training-set ELBO seeds in each cell.
 #
 # Export PROJECT_ROOT before sbatch. Point --output and --error at
 # ${PROJECT_ROOT}/logs/. This script is not submitted by CI.
@@ -70,4 +71,5 @@ apptainer exec \
 	"${sif}" \
 	python3 /app/src/cluster/11_dial_figures.py \
 	--output "${out_dir}" \
+	--n-best 10 \
 	"${run_args[@]}"

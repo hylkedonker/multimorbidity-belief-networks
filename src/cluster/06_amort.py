@@ -1,6 +1,6 @@
 """Train an amortized belief network with the literature emission prior.
 
-Replaces the per-patient parameters (`FixedParameters`) of `08_prior.py` with
+Replaces the per-patient parameters (`FixedParameters`) of `05_prior.py` with
 an amortizing MLP while keeping the uniform Dirichlet prior `h_i ~ Dir(1)`
 (`FlatTopLayer` with `a_0 = E_0 / F_0 = K`, no `CapLayer`) and the
 literature-derived weight prior `w_{kf} ~ Dir(η_{kf})`. Trained directly on the
@@ -12,7 +12,7 @@ from the posterior predictive distribution:
 where `B_i` is the set of held-out channels observed for patient `i` in `X_i^B`.
 
 Example:
-    python3 09_amort.py
+    python3 06_amort.py
 """
 
 from pathlib import Path
@@ -39,7 +39,7 @@ from trainer import (
 FLAGS = flags.FLAGS
 flags.DEFINE_string(
     "dataset",
-    str(Path(__file__).parent.parent.parent / "artifacts" / "1_classify"),
+    str(Path(__file__).parent.parent.parent / "artifacts" / "01_classify"),
     "Path to the dataset directory.",
 )
 config_flags.DEFINE_config_file(

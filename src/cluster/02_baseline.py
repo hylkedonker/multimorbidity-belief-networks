@@ -13,7 +13,7 @@ Hold-out perplexity is evaluated from the posterior predictive distribution:
 where `B_i` is the set of held-out channels observed for patient `i` in `X_i^B`.
 
 Example:
-    python3 05_baseline.py
+    python3 02_baseline.py
 """
 
 from pathlib import Path
@@ -36,7 +36,7 @@ from tree_utils import sample_dirichlet_pytree, tree_len
 FLAGS = flags.FLAGS
 flags.DEFINE_string(
     "dataset",
-    str(Path(__file__).parent.parent.parent / "artifacts" / "1_classify"),
+    str(Path(__file__).parent.parent.parent / "artifacts" / "01_classify"),
     "Path to the dataset directory.",
 )
 config_flags.DEFINE_config_file(

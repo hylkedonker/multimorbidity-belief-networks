@@ -1,6 +1,6 @@
 """Train the full amortized belief network with a uniform emission prior.
 
-Same model as `10_cap.py`: an amortizing MLP and `CapLayer` with one prior
+Same model as `07_cap.py`: an amortizing MLP and `CapLayer` with one prior
 pseudo-count per patient per cluster (`e_0 = m E_0 = m K`, `f_0 = m F_0 = m`,
 `γ_0 = m GAMMA_0 = m K`). Emission weights stay uniform, `w_{kf} ~ Dir(1)`,
 instead of the literature prior. Hold-out perplexity is evaluated from the
@@ -11,7 +11,7 @@ posterior predictive distribution:
 where `B_i` is the set of held-out channels observed for patient `i` in `X_i^B`.
 
 Example:
-    python3 11_uniform.py
+    python3 08_uniform.py
 """
 
 from pathlib import Path
@@ -39,7 +39,7 @@ from tree_utils import tree_len
 FLAGS = flags.FLAGS
 flags.DEFINE_string(
     "dataset",
-    str(Path(__file__).parent.parent.parent / "artifacts" / "1_classify"),
+    str(Path(__file__).parent.parent.parent / "artifacts" / "01_classify"),
     "Path to the dataset directory.",
 )
 config_flags.DEFINE_config_file(

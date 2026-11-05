@@ -220,8 +220,9 @@ class BottomWeightLayer(nnx.Module):
         """
         self.n_components = n_components
         self.dataset_size = dataset_size
-        self.x_0 = nnx.data(nnx.State(tree.map(jnp.sum, x_template)))
-        assert tree.all(tree.map(lambda n: n > 0, self.x_0))
+        x_0 = tree.map(jnp.sum, x_template)
+        assert tree.all(tree.map(lambda n: n > 0, x_0))
+        self.x_0 = nnx.Variable(nnx.State(x_0))
 
         # Each leaf corresponds to multinomial index f, with a different number of
         # features.
@@ -231,9 +232,10 @@ class BottomWeightLayer(nnx.Module):
 
         # p[w(f,k)] = Dirichlet[η(f,k)].
         if isinstance(η, (float, tuple)):
-            self.η = nnx.data(nnx.State(tree_full_like(w_template, jnp.array(η))))
+            eta_tree = tree_full_like(w_template, jnp.array(η))
         else:
-            self.η = nnx.data(nnx.State(η))
+            eta_tree = tree.map(jnp.asarray, η)
+        self.η = nnx.Variable(nnx.State(eta_tree))
 
         # q[w(f,k)] = Dirichlet[β(f,k)], overdispersed wrt the prior.
         scale = 0.5
@@ -243,7 +245,11 @@ class BottomWeightLayer(nnx.Module):
         vals, treedef = tree.flatten(w_template)
         keys = random.split(rngs.params(), num=len(vals))
         key_tree = tree.unflatten(treedef, keys)
-        xi = tree.map(lambda k, e: random.loggamma(k, scale * e), key_tree, self.η)
+        xi = tree.map(
+            lambda k, e: random.loggamma(k, scale * e),
+            key_tree,
+            self.η.get_value(),
+        )
         self.xi: PyTree[Float[Array, "g ..."]] = nnx.Param(
             # Wrap in State to make immutable pytree for nnx.grad.
             nnx.State(xi)
@@ -254,8 +260,8 @@ class BottomWeightLayer(nnx.Module):
         p_k = softmax(self.gamma, axis=0)
         return tree.map(
             lambda eta, x_0, xi: eta + x_0 * p_k * softmax(xi, axis=-1),
-            self.η,
-            self.x_0,
+            self.η.get_value(),
+            self.x_0.get_value(),
             self.xi.get_value(),
         )
 
@@ -264,7 +270,7 @@ class BottomWeightLayer(nnx.Module):
         # 1) Use closed-form expression of ELBO term.
         # E_{q(w)}[ln p(w) - ln q(w)] = -D_KL[q(w) || p(w)].
         betas = self._w_conc()
-        kl_w_fk = tree.map(kl_div_dirichlet, betas, self.η)
+        kl_w_fk = tree.map(kl_div_dirichlet, betas, self.η.get_value())
 
         # 2) Combine likelihoods of different multinomials (indexed by f).
         kl_w_k = sum_leaves(kl_w_fk)

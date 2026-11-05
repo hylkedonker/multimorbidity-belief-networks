@@ -40,7 +40,7 @@ from tree_utils import tree_len
 FLAGS = flags.FLAGS
 flags.DEFINE_string(
     "dataset",
-    str(Path(__file__).parent.parent.parent / "artifacts" / "1_classify"),
+    str(Path(__file__).parent.parent.parent / "artifacts" / "01_classify"),
     "Path to the dataset directory.",
 )
 config_flags.DEFINE_config_file(

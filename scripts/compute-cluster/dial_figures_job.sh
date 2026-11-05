@@ -6,7 +6,7 @@
 #   PROJECT_ROOT=... sbatch dial_figures_job.sh <tag> <run_dir> [<run_dir> ...]
 #
 # `tag` selects the image and the output directory
-# ${PROJECT_ROOT}/runs/<tag>/figures/. Each run directory contains
+# ${PROJECT_ROOT}/runs/<tag>/11_dial_figures/. Each run directory contains
 # `**/marginal.tsv` files written by `10_dial.py`.
 #
 # Export PROJECT_ROOT before sbatch. Point --output and --error at
@@ -35,7 +35,7 @@ if [ -z "${tag}" ] || [ "$#" -lt 1 ]; then
 fi
 
 sif="${PROJECT_ROOT}/apptainer/images/${PROJECT_NAME}_${tag}_cuda.sif"
-out_dir="${PROJECT_ROOT}/runs/${tag}/figures"
+out_dir="${PROJECT_ROOT}/runs/${tag}/11_dial_figures"
 if [ ! -e "${sif}" ]; then
 	>&2 echo "Error: missing image ${sif}"
 	exit 1

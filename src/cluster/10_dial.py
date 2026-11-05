@@ -4,10 +4,10 @@ Varies the cohort size `m` (`--config.M_SAMPLES`) and the total prior pseudo-cou
 `η_0` (`--pseudo_counts`) on the literature-derived weight prior
 `w_{kf} ~ Dir(η_{kf})`, where `Σ_l η_{kfl} = η_0`. Writes the posterior marginal
 probabilities of the 14 chronic disease categories (`w_{Gk} = 1 - Π_{f ∈ G} w_{kf0}`)
-and hold-out perplexity to `--output`.
+to `--output`.
 
 Example:
-    python3 10_dial.py --config.M_SAMPLES=2048 --pseudo_counts=256 --output=runs/dial/n2048_eta256/marginal.tsv
+    python3 10_dial.py --config.M_SAMPLES=2048 --pseudo_counts=256 --output=artifacts/10_dial/n2048_eta256/marginal.tsv
 """
 
 from pathlib import Path
@@ -25,22 +25,21 @@ from ml_collections import ConfigDict, config_flags
 import numpy as np
 import pandas as pd
 
-from metrics import predictive_perplexity
 from trainer import (
     build_model,
+     get_cluster_prior,
     literature_eta,
-    load_train_holdout_subset,
-    sample_posterior,
+    load_dataset,
     train_model,
 )
-from tree_utils import sample_dirichlet_pytree, tree_len
+from tree_utils import sample_dirichlet_pytree, subset_patients, tree_len
 from utils import pytree_to_dataframe, split_column_level
 
 
 FLAGS = flags.FLAGS
 flags.DEFINE_string(
     "dataset",
-    str(Path(__file__).parent.parent.parent / "artifacts" / "1_classify"),
+    str(Path(__file__).parent.parent.parent / "artifacts" / "01_classify"),
     "Path to the dataset directory.",
 )
 flags.DEFINE_float(
@@ -50,8 +49,8 @@ flags.DEFINE_float(
 )
 flags.DEFINE_string(
     "output",
-    "",
-    "Optional TSV path to write the 14-category marginal posterior summary.",
+    str(Path(__file__).parent.parent.parent / "artifacts" / "10_dial" / "marginal.tsv"),
+    "TSV path to write the 14-category marginal posterior summary.",
 )
 flags.DEFINE_integer(
     "s_marginal_samples",
@@ -125,15 +124,13 @@ def main(_):
     pseudo_counts = FLAGS.pseudo_counts
     logging.info(f"Hyperparameters:\n{cfg}")
 
-    schema, x_train_a, x_train_b = load_train_holdout_subset(
-        Path(FLAGS.dataset),
-        seed=cfg.SEED,
-        m_samples=cfg.M_SAMPLES,
+    schema, x_train_full, _ = load_dataset(Path(FLAGS.dataset))
+    x_train = subset_patients(
+        random.key(cfg.SEED), x_train_full.to_pure_dict(), cfg.M_SAMPLES
     )
-    eta = literature_eta(schema, x_train_a, pseudo_counts=pseudo_counts)
-    x_train_a = nnx.State(x_train_a)
-    x_train_b = nnx.State(x_train_b)
-    m_train = tree_len(x_train_a)
+    eta = literature_eta(schema, x_train, pseudo_counts=pseudo_counts)
+    x_train = nnx.State(x_train)
+    m_train = tree_len(x_train)
 
     cap_config = ConfigDict(cfg)
     cap_config.update(
@@ -151,18 +148,12 @@ def main(_):
     rngs = nnx.Rngs(cfg.SEED)
     # Initialize parameters at the reference scale (η_0 = 2) so all dial rows
     # share identical initial weights and avoid loggamma underflow when η_0 < 1.
-    eta_init = literature_eta(schema, x_train_a, pseudo_counts=2.0)
-    model = build_model(rngs.params(), x_train_a, cap_config, prior_eta1=eta_init)
-    model.bottom_layer.η = nnx.data(eta)
-    train_model(rngs(), model, x_train_a, cap_config)
+    eta_init = literature_eta(schema, x_train, pseudo_counts=2.0)
+    model = build_model(rngs.params(), x_train, cap_config, prior_eta1=eta_init)
+    model.bottom_layer.η = nnx.Variable(nnx.State(tree.map(jnp.asarray, eta)))
+    train_model(rngs(), model, x_train, cap_config)
 
-    h_samples, w_samples = sample_posterior(
-        rngs(), model, x_train_a, cfg.S_POSTERIOR_SAMPLES
-    )
-    pp_train = predictive_perplexity(x_train_a, h_samples, w_samples)
-    pp_holdout = predictive_perplexity(x_train_b, h_samples, w_samples)
-
-    hidden = np.asarray(model.transform(x_train_a))
+    hidden = np.asarray(model.transform(x_train))
     mean_max_p = float(hidden.max(axis=-1).mean())
     entropy = float(-(hidden * np.log(hidden + 1e-15)).sum(axis=-1).mean())
     c_mean = float(jnp.exp(model.cap_layer.ln_c_a - model.cap_layer.ln_c_b))
@@ -170,15 +161,11 @@ def main(_):
 
     logging.info(
         f"Prior dial (m={m_train}, η_0={pseudo_counts:g}): "
-        f"train/perplexity={pp_train:.4f}; "
-        f"holdout/perplexity={pp_holdout:.4f}; "
         f"mean_max_p={mean_max_p:.3f}; H[h]={entropy:.3f}; "
         f"E_q[c]={c_mean:.4g}; E_q[r]={r_mean}"
     )
 
     if FLAGS.output:
-        from trainer import get_cluster_prior
-
         cluster_names = get_cluster_prior().index
         hard_assign = hidden.argmax(axis=-1)
         prevalence = np.bincount(hard_assign, minlength=len(cluster_names)) / m_train
@@ -193,8 +180,6 @@ def main(_):
         )
         df_marginal["patients"] = m_train
         df_marginal["pseudo_counts"] = pseudo_counts
-        df_marginal["train_perplexity"] = float(pp_train)
-        df_marginal["holdout_perplexity"] = float(pp_holdout)
         out_path = Path(FLAGS.output)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         df_marginal.to_csv(out_path, sep="\t", index=False)

@@ -3,11 +3,11 @@
 Trains the `CapLayer` belief network with one prior pseudo-count per patient per
 cluster (`e_0 = m E_0 = m K`, `f_0 = m F_0 = m`, `γ_0 = m GAMMA_0 = m K`), the
 literature-derived weight prior `w_{kf} ~ Dir(η_{kf})`, and the amortizing MLP
-optimized directly on the ELBO with full-batch Adam. Model states are saved as
+optimized directly on the ELBO with mini-batch Adam. Model states are saved as
 Orbax checkpoints in `--workdir`.
 
 Example:
-    python3 12_task.py --seed=20260117 --workdir=artifacts/clustering/12_train/
+    python3 12_task.py --seed=20260117 --workdir=artifacts/12_task/
 """
 
 from pathlib import Path
@@ -34,10 +34,14 @@ from tree_utils import tree_len
 
 
 FLAGS = flags.FLAGS
-flags.DEFINE_string("workdir", "/mnt/output/", "Directory to store model data.")
+flags.DEFINE_string(
+    "workdir",
+    str(Path(__file__).parent.parent.parent / "artifacts" / "12_task"),
+    "Directory to store model data.",
+)
 flags.DEFINE_string(
     "dataset",
-    str(Path(__file__).parent.parent.parent / "artifacts" / "1_classify"),
+    str(Path(__file__).parent.parent.parent / "artifacts" / "01_classify"),
     "Path to the dataset directory.",
 )
 flags.DEFINE_integer("seed", 42, "Random seed.")
@@ -103,6 +107,14 @@ def main(_):
     checkpointer.save(str(checkpoint_path), state)
     checkpointer.wait_until_finished()
     logging.info(f"Saved checkpoint to {checkpoint_path}")
+
+    # Test that we can restore the state.
+    # import chex
+
+    # model_template = nnx.eval_shape(lambda: model)
+    # _, template = nnx.split(model_template)
+    # state_reconstr = checkpointer.restore(str(checkpoint_path), template)
+    # chex.assert_trees_all_close(state, state_reconstr)
 
 
 if __name__ == "__main__":

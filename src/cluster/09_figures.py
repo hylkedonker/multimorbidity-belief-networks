@@ -12,7 +12,7 @@ ablations without the amortizer or without `CapLayer` (`05_prior.py`,
 `06_amort.py`) are written to the table only.
 
 Example:
-    python3 09_figures.py --output=figures --runs=runs/one --runs=runs/two
+    python3 09_figures.py --output=artifacts/09_figures --runs=runs/one --runs=runs/two
 """
 
 import argparse
@@ -32,17 +32,6 @@ PLOTTED = (
     ("07_cap", "Belief net, literature prior", "#009E73", "-", "D"),
 )
 TABLED = ("04_flat", "05_prior", "06_amort")
-# Logs written under pre-renumbering script stems.
-_STEM_ALIASES = {
-    "05_baseline": "02_baseline",
-    "06_lca": "03_lca",
-    "07_flat": "04_flat",
-    "08_prior": "05_prior",
-    "09_amort": "06_amort",
-    "10_cap": "07_cap",
-    "11_uniform": "08_uniform",
-    "12_uniform": "08_uniform",
-}
 _PERPLEXITY = re.compile(
     r"train/perplexity=([0-9.]+); holdout/perplexity=([0-9.]+)"
 )
@@ -80,7 +69,7 @@ def collect_runs(
         logs = sorted(run_dir.glob("*/*/run.log"))
         assert logs, f"No run logs under {run_dir}"
         for path in logs:
-            stem = _STEM_ALIASES.get(path.parents[1].name, path.parents[1].name)
+            stem = path.parents[1].name
             size_name = path.parent.name
             assert size_name.startswith("n") and size_name[1:].isdigit(), path
             key = (stem, int(size_name[1:]))
@@ -187,7 +176,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=Path,
         help="Directory of <script>/n<size>/run.log trees. Repeat to merge runs.",
     )
-    parser.add_argument("--output", required=True, type=Path, help="Figure directory.")
+    parser.add_argument(
+        "--output",
+        default=Path(__file__).parent.parent.parent / "artifacts" / "09_figures",
+        type=Path,
+        help="Artifact directory for 09_figures.",
+    )
     return parser.parse_args(argv)
 
 

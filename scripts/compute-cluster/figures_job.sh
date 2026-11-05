@@ -6,7 +6,7 @@
 #   PROJECT_ROOT=... sbatch figures_job.sh <tag> <run_dir> [<run_dir> ...]
 #
 # `tag` selects the image and the output directory
-# ${PROJECT_ROOT}/runs/<tag>/figures/. Each run directory contains
+# ${PROJECT_ROOT}/runs/<tag>/09_figures/. Each run directory contains
 # <script>/n<size>/run.log trees. Pass every directory the figure needs,
 # including an earlier tag when the new tag only added a model.
 #
@@ -36,7 +36,7 @@ if [ -z "${tag}" ] || [ "$#" -lt 1 ]; then
 fi
 
 sif="${PROJECT_ROOT}/apptainer/images/${PROJECT_NAME}_${tag}_cuda.sif"
-out_dir="${PROJECT_ROOT}/runs/${tag}/figures"
+out_dir="${PROJECT_ROOT}/runs/${tag}/09_figures"
 if [ ! -e "${sif}" ]; then
 	>&2 echo "Error: missing image ${sif}"
 	exit 1

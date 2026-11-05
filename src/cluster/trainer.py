@@ -239,7 +239,7 @@ def sample_posterior(key, model, x_train_a, S_posterior_samples: int):
 
 
 def train_model(key, model: nnx.Module, X_train, config: ConfigDict):
-    """Train belief network on `X_train` with full-batch Adam."""
+    """Train belief network on `X_train` with mini-batch Adam."""
     rngs = nnx.Rngs(key)
 
     optimizer = nnx.Optimizer(
@@ -248,10 +248,21 @@ def train_model(key, model: nnx.Module, X_train, config: ConfigDict):
     metrics = nnx.MultiMetric(
         loss=nnx.metrics.Average("loss"), perplexity=nnx.metrics.Average("perplexity")
     )
+    m_train = tree_len(X_train)
+    batch_size = config.get("BATCH_SIZE", m_train)
+    if isinstance(model.amortiser, FixedParameters) or batch_size is None:
+        batch_size = m_train
+    else:
+        batch_size = min(m_train, batch_size)
+    steps_per_epoch = m_train // batch_size
+
     eval_every = 10
     for step in range(config.NUM_EPOCHS):
-        train_step(rngs(), model, X_train, optimizer, metrics)
-        assert_finite(model)
+        shuffled_indices = rngs.permutation(jnp.arange(m_train))
+        for i in range(steps_per_epoch):
+            x_batch = next_batch(i, shuffled_indices, batch_size, X_train)
+            train_step(rngs(), model, x_batch, optimizer, metrics)
+            assert_finite(model)
 
         if step % eval_every == 0:
             eval_step(rngs(), model, X_train, metrics)

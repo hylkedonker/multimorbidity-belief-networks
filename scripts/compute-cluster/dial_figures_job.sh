@@ -7,8 +7,8 @@
 #
 # `tag` selects the image and the output directory
 # ${PROJECT_ROOT}/runs/<tag>/11_dial_figures/. Each run directory contains
-# `n<m>_eta<eta>/seed<s>/marginal.tsv` files written by `10_dial.py`. The figure
-# averages the 10 highest training-set ELBO seeds of the 64 in each cell.
+# `m<m>_eta<eta>/seed<s>/marginal.tsv` files written by `10_dial.py`. The figure
+# pools the 10 highest training-set ELBO seeds in each cell.
 #
 # Export PROJECT_ROOT before sbatch. Point --output and --error at
 # ${PROJECT_ROOT}/logs/. This script is not submitted by CI.
@@ -72,5 +72,4 @@ apptainer exec \
 	python3 /app/src/cluster/11_dial_figures.py \
 	--output "${out_dir}" \
 	--n-best 10 \
-	--n-runs 64 \
 	"${run_args[@]}"

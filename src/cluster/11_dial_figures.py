@@ -2,12 +2,12 @@
 
 Reads `marginal.tsv` files from the 4x4 grid of cohort sizes
 `m ∈ {16, 128, 2048, 32146}` and prior pseudo-counts
-`η_0 ∈ {0.125, 2, 256, 32768}`. Each cell is 64 seeds. The figure averages the
-10 runs with the highest training-set ELBO, so one unlucky optimization does
-not set the panel. Also writes `dial_selected_runs.tsv`.
+`η_0 ∈ {0.125, 2, 256, 32768}`, pools posterior draws across the `n_best`
+highest training-set ELBO runs in each cell, and renders a compact 4x4
+small-multiple sparkbar matrix (`dial_marginal_grid.{pdf,svg,eps,png}`).
 
 Example:
-    python3 11_dial_figures.py --output=artifacts/11_dial_figures --runs=artifacts/10_dial --n-best=10 --n-runs=64
+    python3 11_dial_figures.py --output=artifacts/11_dial_figures --runs=artifacts/10_dial --n-best=10
 """
 
 import argparse
@@ -52,14 +52,6 @@ GROUP_COLOURS = {
 }
 CATEGORIES = tuple(sorted(GROUP_COLOURS.keys()))
 
-N_BEST = 10
-N_RUNS = 64
-SCORE_COLUMN = "elbo"
-_RUN_COLUMNS = ("patients", "pseudo_counts", "seed")
-_PROFILE_COLUMNS = ("cluster", "category")
-_SUMMARY_COLUMNS = ("mean", "lower", "upper", "prevalence")
-_REQUIRED_COLUMNS = _PROFILE_COLUMNS + _SUMMARY_COLUMNS + _RUN_COLUMNS + (SCORE_COLUMN,)
-
 
 def collect_dial_runs(run_dirs: list[Path]) -> pd.DataFrame:
     """Load and concatenate `marginal.tsv` files from `run_dirs`.
@@ -101,136 +93,47 @@ def require_dial_grid(df: pd.DataFrame) -> None:
     assert not missing, f"Missing (patients, pseudo_counts) cells: {missing}"
 
 
-def canonicalize_dial_keys(df: pd.DataFrame) -> pd.DataFrame:
-    """Copy `df` with `patients` and `pseudo_counts` snapped to the dial grid.
+def pool_best_runs(df: pd.DataFrame, n_best: int = 10) -> pd.DataFrame:
+    """Pool posterior draws from the `n_best` highest-ELBO runs per `(m, η_0)` cell.
+
+    Selects the `n_best` seeds with the highest training-set `elbo` in each
+    `(patients, pseudo_counts)` cell, pools their posterior category-presence
+    draws, and computes the posterior mean and 95% credible interval (`lower`,
+    `upper`) across the pooled draws.
 
     Args:
-        df: Marginal table. `pseudo_counts` may differ from the grid by roundoff.
+        df: Combined posterior marginal draws from `collect_dial_runs`.
+        n_best: Number of top-ELBO runs to pool in each `(m, η_0)` cell.
 
     Returns:
-        Copy whose `patients` values are integers and whose `pseudo_counts`
-        values are exactly the entries of `DIAL_PSEUDO_COUNTS`.
+        Summary DataFrame with columns `patients`, `pseudo_counts`, `cluster`,
+        `category`, `mean`, `lower`, `upper`.
     """
-    df = df.copy()
-    df["patients"] = df["patients"].astype(int)
-    raw = df["pseudo_counts"].to_numpy(dtype=float)
-    canonical = np.full(raw.shape, np.nan)
-    matched = np.zeros(raw.shape, dtype=int)
-    for eta in DIAL_PSEUDO_COUNTS:
-        hit = np.isclose(raw, float(eta))
-        matched += hit.astype(int)
-        canonical[hit] = float(eta)
-    assert np.all(matched == 1), (
-        f"pseudo_counts outside the dial grid: {raw[matched != 1][:5]}"
+    assert n_best >= 1, f"n_best must be >= 1, got {n_best}"
+    run_cols = ["patients", "pseudo_counts", "seed"]
+    cell_cols = ["patients", "pseudo_counts"]
+
+    run_scores = (
+        df.groupby(run_cols, as_index=False)["elbo"]
+        .first()
+        .sort_values(
+            ["patients", "pseudo_counts", "elbo", "seed"],
+            ascending=[True, True, False, True],
+        )
     )
-    df["pseudo_counts"] = canonical
-    return df
+    best_runs = run_scores.groupby(cell_cols).head(n_best)[run_cols]
+    df_best = df.merge(best_runs, on=run_cols, how="inner")
 
-
-def pool_best_runs(
-    df: pd.DataFrame,
-    n_best: int = N_BEST,
-    n_runs: int = N_RUNS,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Average the marginals of the best seeds in each dial cell.
-
-    A cell is one `(patients, pseudo_counts)` pair. Runs in a cell are ranked by
-    the training-set `elbo` (higher is better), with `seed` breaking ties. A
-    larger ELBO leaves a smaller gap `log p(x) - elbo = KL(q || p(z | x))`.
-    The returned profile averages `mean`, `lower`, `upper`, and `prevalence`
-    over the `n_best` selected runs. `lower` and `upper` remain each run's
-    central 95% posterior interval; their average summarizes those intervals.
-
-    Args:
-        df: Concatenated `marginal.tsv` rows, one block per seed.
-        n_best: Number of runs to keep in each cell.
-        n_runs: Number of seeds required in each cell.
-
-    Returns:
-        Pooled marginal table with one row per
-        `(patients, pseudo_counts, cluster, category)`, and a selection table
-        with one row per seed. `rank` 1 is the best run. `selected` marks the
-        runs that were averaged.
-    """
-    assert n_runs >= 1, n_runs
-    assert 1 <= n_best <= n_runs, (n_best, n_runs)
-    missing = [column for column in _REQUIRED_COLUMNS if column not in df.columns]
-    assert not missing, f"Missing columns: {missing}"
-    assert len(df) > 0, "No marginal rows"
-
-    df = canonicalize_dial_keys(df)
-    seeds = df["seed"].to_numpy(dtype=float)
-    assert np.isfinite(seeds).all(), "Non-finite seed"
-    assert np.all(seeds == np.trunc(seeds)), "seed is not an integer"
-    df["seed"] = seeds.astype(int)
-
-    for column in _SUMMARY_COLUMNS + (SCORE_COLUMN,):
-        values = df[column].to_numpy(dtype=float)
-        assert np.isfinite(values).all(), f"Non-finite {column}"
-
-    identity = list(_RUN_COLUMNS + _PROFILE_COLUMNS)
-    assert not df.duplicated(identity).any(), (
-        "Duplicate cluster/category rows within a run"
+    categories = list(CATEGORIES)
+    grouped = df_best.groupby(["patients", "pseudo_counts", "cluster"])[categories]
+    means = grouped.mean().stack().rename("mean")
+    lowers = grouped.quantile(0.025).stack().rename("lower")
+    uppers = grouped.quantile(0.975).stack().rename("upper")
+    return (
+        pd.concat([means, lowers, uppers], axis=1)
+        .rename_axis(index=["patients", "pseudo_counts", "cluster", "category"])
+        .reset_index()
     )
-    score_max = df.groupby(list(_RUN_COLUMNS), sort=False)[SCORE_COLUMN].transform(
-        "max"
-    )
-    score_min = df.groupby(list(_RUN_COLUMNS), sort=False)[SCORE_COLUMN].transform(
-        "min"
-    )
-    assert np.all(score_max.to_numpy() == score_min.to_numpy()), (
-        f"{SCORE_COLUMN} varies within a run"
-    )
-    prevalence_counts = df.groupby(list(_RUN_COLUMNS + ("cluster",)), sort=False)[
-        "prevalence"
-    ].nunique()
-    assert (prevalence_counts == 1).all(), "prevalence varies within a cluster"
-
-    runs_per_cell = df.groupby(["patients", "pseudo_counts"], sort=False)[
-        "seed"
-    ].nunique()
-    short = runs_per_cell[runs_per_cell != n_runs]
-    assert short.empty, f"Cells without {n_runs} seeds: {short.to_dict()}"
-    covered = df.groupby(
-        ["patients", "pseudo_counts", "cluster", "category"], sort=False
-    )["seed"].nunique()
-    incomplete = covered[covered != n_runs]
-    assert incomplete.empty, (
-        "Cluster/category grid is not shared by every seed: "
-        f"{incomplete.to_dict()}"
-    )
-
-    run_scores = df.groupby(list(_RUN_COLUMNS), as_index=False, sort=False)[
-        SCORE_COLUMN
-    ].first()
-    run_scores = run_scores.sort_values(
-        ["patients", "pseudo_counts", SCORE_COLUMN, "seed"],
-        ascending=[True, True, False, True],
-        kind="mergesort",
-    )
-    run_scores["rank"] = (
-        run_scores.groupby(["patients", "pseudo_counts"], sort=False).cumcount() + 1
-    )
-    run_scores["selected"] = run_scores["rank"] <= n_best
-
-    chosen = run_scores.loc[run_scores["selected"], list(_RUN_COLUMNS)]
-    pooled = df.merge(chosen, on=list(_RUN_COLUMNS), how="inner")
-    pooled = pooled.groupby(
-        ["patients", "pseudo_counts", "cluster", "category"],
-        as_index=False,
-        sort=False,
-    )[list(_SUMMARY_COLUMNS)].mean()
-    assert np.isfinite(pooled[list(_SUMMARY_COLUMNS)].to_numpy(dtype=float)).all()
-    profiles_per_run = df.groupby(list(_RUN_COLUMNS), sort=False).size()
-    expected_rows = int(
-        profiles_per_run.groupby(["patients", "pseudo_counts"]).first().sum()
-    )
-    assert len(pooled) == expected_rows, (len(pooled), expected_rows)
-
-    selection = run_scores[
-        ["patients", "pseudo_counts", "seed", SCORE_COLUMN, "rank", "selected"]
-    ].reset_index(drop=True)
-    return pooled, selection
 
 
 def plot_sparkbar_matrix(df: pd.DataFrame, output_path: Path) -> None:
@@ -240,8 +143,8 @@ def plot_sparkbar_matrix(df: pd.DataFrame, output_path: Path) -> None:
     in PMLR format), typography renders at `8`–`10` pt to match the manuscript.
 
     Args:
-        df: One row per `(patients, pseudo_counts, cluster, category)`. `mean`,
-            `lower`, and `upper` are averages over the selected runs.
+        df: Summary DataFrame with columns `patients`, `pseudo_counts`,
+            `cluster`, `category`, `mean`, `lower`, `upper`.
         output_path: Destination stem (writes `.png`, `.pdf`, `.svg`, and `.eps`).
     """
     n_rows = len(DIAL_PSEUDO_COUNTS)
@@ -420,19 +323,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--output",
         default=Path(__file__).parent.parent.parent / "artifacts" / "11_dial_figures",
         type=Path,
-        help="Output directory for dial_marginal_grid and dial_selected_runs.tsv.",
+        help="Output directory for dial_marginal_grid.{png,pdf,svg,eps}.",
     )
     parser.add_argument(
         "--n-best",
-        default=N_BEST,
+        default=10,
         type=int,
-        help="Highest training-set ELBO runs to average in each cell.",
-    )
-    parser.add_argument(
-        "--n-runs",
-        default=N_RUNS,
-        type=int,
-        help="Seeds required in each (patients, pseudo_counts) cell.",
+        help="Number of highest training-set ELBO runs to pool in each cell.",
     )
     return parser.parse_args(argv)
 
@@ -441,10 +338,9 @@ def main(argv: list[str] | None = None) -> None:
     """Pool the best dial runs and draw the 4x4 sparkbar matrix."""
     args = parse_args(argv)
     df = collect_dial_runs(args.runs)
-    pooled, selected = pool_best_runs(df, n_best=args.n_best, n_runs=args.n_runs)
+    pooled = pool_best_runs(df, n_best=args.n_best)
     require_dial_grid(pooled)
     args.output.mkdir(parents=True, exist_ok=True)
-    selected.to_csv(args.output / "dial_selected_runs.tsv", sep="\t", index=False)
     plot_sparkbar_matrix(pooled, args.output / "dial_marginal_grid")
 
 

@@ -7,7 +7,6 @@
 #
 # Task id maps onto 4 cohort sizes × 4 pseudo-counts × 64 seeds (1024 tasks).
 # Seed is the fast index, so tasks 0-63 are the 64 restarts of the first cell.
-# Throttle keeps two of the eight GPUs free. Override with `sbatch --array=0-1023%6`.
 #
 # Some controllers cap an array at 1001 tasks. Submit the sweep in two waves:
 #
@@ -46,24 +45,24 @@ fi
 
 sizes=(16 128 2048 32146)
 pseudo_counts=(0.125 2 256 32768)
-n_sizes="${#sizes[@]}"
-n_etas="${#pseudo_counts[@]}"
-n_cells=$((n_sizes * n_etas))
-n_seeds=64
-n_tasks=$((n_cells * n_seeds))
+num_sizes="${#sizes[@]}"
+num_etas="${#pseudo_counts[@]}"
+num_cells=$((num_sizes * num_etas))
+num_seeds=64
+num_tasks=$((num_cells * num_seeds))
 task_id=$((${TASK_OFFSET:-0} + ${SLURM_ARRAY_TASK_ID:-0}))
-if ((task_id < 0 || task_id >= n_tasks)); then
-	>&2 echo "Error: task ${task_id} is outside 0..$((n_tasks - 1))."
+if ((task_id < 0 || task_id >= num_tasks)); then
+	>&2 echo "Error: task ${task_id} is outside 0..$((num_tasks - 1))."
 	exit 1
 fi
-seed=$((task_id % n_seeds))
-cell=$((task_id / n_seeds))
-eta="${pseudo_counts[$((cell / n_sizes))]}"
-size="${sizes[$((cell % n_sizes))]}"
+seed=$((task_id % num_seeds))
+cell=$((task_id / num_seeds))
+eta="${pseudo_counts[$((cell / num_sizes))]}"
+size="${sizes[$((cell % num_sizes))]}"
 
 sif="${PROJECT_ROOT}/apptainer/images/${PROJECT_NAME}_${tag}_cuda.sif"
 data_dir="${PROJECT_ROOT}/jobs/input"
-run_dir="${PROJECT_ROOT}/runs/${tag}/10_dial/n${size}_eta${eta}/seed${seed}"
+run_dir="${PROJECT_ROOT}/runs/${tag}/10_dial/m${size}_eta${eta}/seed${seed}"
 
 echo "TAG=${tag}"
 echo "TASK=${task_id}"

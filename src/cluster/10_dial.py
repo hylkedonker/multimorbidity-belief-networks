@@ -2,14 +2,14 @@
 
 Varies the cohort size `m` (`--config.M_SAMPLES`) and the total prior pseudo-count
 `η_0` (`--pseudo_counts`) on the literature-derived weight prior
-`w_{kf} ~ Dir(η_{kf})`, where `Σ_l η_{kfl} = η_0`. Writes the posterior marginal
-probabilities of the 14 chronic disease categories (`w_{Gk} = 1 - Π_{f ∈ G} w_{kf0}`)
+`w_{kf} ~ Dir(η_{kf})`, where `Σ_l η_{kfl} = η_0`. Writes posterior draws of the
+14 chronic disease category presence probabilities (`w_{Gk} = 1 - Π_{f ∈ G} w_{kf0}`)
 to `--output`, along with `seed` and the training-set evidence lower bound
 `elbo`. A larger value is a smaller gap to the true posterior,
 `log p(x) - elbo = KL(q || p(z | x))`.
 
 Example:
-    python3 10_dial.py --config.M_SAMPLES=2048 --pseudo_counts=256 --seed=0 --output=artifacts/10_dial/n2048_eta256/seed0/marginal.tsv
+    python3 10_dial.py --config.M_SAMPLES=2048 --pseudo_counts=256 --seed=0 --output=artifacts/10_dial/m2048_eta256/seed0/marginal.tsv
 """
 
 from pathlib import Path
@@ -53,7 +53,7 @@ flags.DEFINE_float(
 flags.DEFINE_string(
     "output",
     str(Path(__file__).parent.parent.parent / "artifacts" / "10_dial" / "marginal.tsv"),
-    "TSV path to write the 14-category marginal posterior summary.",
+    "TSV path to write the 14-category marginal posterior draws.",
 )
 flags.DEFINE_integer(
     "s_marginal_samples",
@@ -73,31 +73,31 @@ config_flags.DEFINE_config_file(
 )
 
 
-def summarize_category_marginals(
+def sample_category_marginals(
     key,
     betas,
     schema,
     cluster_names: pd.Index,
-    prevalence: np.ndarray,
     n_samples: int = 1024,
 ) -> pd.DataFrame:
-    """Compute posterior mean and 95% CI of category probabilities `w_{Gk}`.
+    """Sample posterior category presence probabilities `w_{Gk} = 1 - Π_{f ∈ G} w_{kf0}`.
 
     Args:
         key: JAX PRNG key.
         betas: PyTree of Dirichlet concentrations `β_{kf}` of shape `(K, 2)`.
         schema: Column metadata matching `betas`.
         cluster_names: Index of the `K` literature cluster names.
-        prevalence: Hard-assignment cluster proportions of shape `(K,)`.
         n_samples: Number of posterior draws `w^{(s)} ~ Dir(β)`.
 
     Returns:
-        DataFrame with columns `cluster`, `category`, `mean`, `lower`, `upper`,
-        `prevalence`.
+        DataFrame of posterior draws with columns `draw`, `cluster`, and the
+        14 chronic disease categories.
     """
     n_clusters = len(cluster_names)
     w_samples = sample_dirichlet_pytree(key, betas, n_samples)
-    w_flat = tree.map(lambda x: x.reshape(n_samples * n_clusters, x.shape[-1]), w_samples)
+    w_flat = tree.map(
+        lambda x: x.reshape(n_samples * n_clusters, x.shape[-1]), w_samples
+    )
     df_w = pytree_to_dataframe(w_flat, schema)
     df_w.index = pd.MultiIndex.from_product(
         [range(n_samples), cluster_names], names=["draw", "cluster"]
@@ -106,25 +106,7 @@ def summarize_category_marginals(
     df_split = split_column_level(df_w, level_names=["category", "condition"], level=0)
     df_absent = df_split.xs(key="0", level=2, axis="columns")
     group_present = 1.0 - df_absent.T.groupby(level="category").prod().T
-
-    rows = []
-    for k, cluster in enumerate(cluster_names):
-        draws_k = group_present.xs(key=cluster, level="cluster")
-        means = draws_k.mean(axis=0)
-        lowers = draws_k.quantile(0.025, axis=0)
-        uppers = draws_k.quantile(0.975, axis=0)
-        for category in draws_k.columns:
-            rows.append(
-                {
-                    "cluster": cluster,
-                    "category": category,
-                    "mean": float(means[category]),
-                    "lower": float(lowers[category]),
-                    "upper": float(uppers[category]),
-                    "prevalence": float(prevalence[k]),
-                }
-            )
-    return pd.DataFrame(rows)
+    return group_present.reset_index()
 
 
 def main(_):
@@ -169,8 +151,8 @@ def main(_):
     c_mean = float(jnp.exp(model.cap_layer.ln_c_a - model.cap_layer.ln_c_b))
     r_mean = jnp.asarray(softmax(model.cap_layer.ln_r_conc))
 
-    nelbo = float(loss_fn(rngs(), model, x_train))
-    assert np.isfinite(nelbo), nelbo
+    nelbo = loss_fn(rngs(), model, x_train)
+    assert jnp.isfinite(nelbo), nelbo
     elbo = -nelbo
     logging.info(
         f"Prior dial (m={m_train}, η_0={pseudo_counts:g}, seed={seed}): "
@@ -181,15 +163,12 @@ def main(_):
 
     if FLAGS.output:
         cluster_names = get_cluster_prior().index
-        hard_assign = hidden.argmax(axis=-1)
-        prevalence = np.bincount(hard_assign, minlength=len(cluster_names)) / m_train
         _, betas = model.bottom_layer()
-        df_marginal = summarize_category_marginals(
+        df_marginal = sample_category_marginals(
             rngs(),
             betas,
             schema,
             cluster_names=cluster_names,
-            prevalence=prevalence,
             n_samples=FLAGS.s_marginal_samples,
         )
         df_marginal["patients"] = m_train
@@ -199,7 +178,7 @@ def main(_):
         out_path = Path(FLAGS.output)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         df_marginal.to_csv(out_path, sep="\t", index=False)
-        logging.info(f"Wrote marginal summary to {out_path}")
+        logging.info(f"Wrote marginal samples to {out_path}")
 
 
 if __name__ == "__main__":

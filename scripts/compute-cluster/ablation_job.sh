@@ -5,8 +5,8 @@
 #
 #   sbatch ablation_job.sh <tag>
 #
-# Task id maps onto scripts × cohort sizes (6 × 12 = 72). Throttle keeps two
-# of the eight GPUs free. Override with `sbatch --array=0-71%6`.
+# Task id maps onto scripts × cohort sizes (7 × 12 = 84). Throttle keeps two
+# of the eight GPUs free. Override with `sbatch --array=0-83%6`.
 #
 # Dataset (not in git), bind-mounted at `/data`:
 #   ${PROJECT_ROOT}/jobs/input/train.parquet
@@ -22,7 +22,7 @@
 #SBATCH --time=12:00:00
 #SBATCH --nodes=1
 #SBATCH --qos=regular
-#SBATCH --array=0-71%6
+#SBATCH --array=0-83%6
 
 set -euo pipefail
 
@@ -38,7 +38,7 @@ if [ -z "${tag}" ]; then
 	exit 1
 fi
 
-scripts=(05_baseline.py 06_lca.py 07_flat.py 08_prior.py 09_amort.py 10_cap.py)
+scripts=(05_baseline.py 06_lca.py 07_flat.py 08_prior.py 09_amort.py 10_cap.py 11_uniform.py)
 sizes=(16 32 64 128 256 512 1024 2048 4096 8192 16384 32146)
 n_sizes="${#sizes[@]}"
 task_id="${SLURM_ARRAY_TASK_ID:-0}"

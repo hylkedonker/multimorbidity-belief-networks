@@ -5,14 +5,14 @@ written by the ablation array and writes two figures, training perplexity and
 hold-out perplexity, on a logarithmic patient axis.
 
 The figure shows four series: the single-cluster baseline, latent class
-analysis, the full belief net with a uniform emission prior (`11_uniform.py`),
+analysis, the full belief net with a uniform emission prior (`12_uniform.py`),
 and the full belief net with the literature emission prior (`10_cap.py`).
 The unamortized uniform model (`07_flat.py`) and the literature-prior
 ablations without the amortizer or without `CapLayer` (`08_prior.py`,
 `09_amort.py`) are written to the table only.
 
 Example:
-    python3 12_figures.py --output=figures --runs=runs/one --runs=runs/two
+    python3 11_figures.py --output=figures --runs=runs/one --runs=runs/two
 """
 
 import argparse
@@ -28,10 +28,12 @@ COHORT_SIZES = [16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32146]
 PLOTTED = (
     ("05_baseline", "Baseline, $K = 1$", "#000000", "-", "o"),
     ("06_lca", "Latent class analysis", "#E69F00", "-", "s"),
-    ("11_uniform", "Belief net, uniform prior", "#0072B2", "-", "^"),
+    ("12_uniform", "Belief net, uniform prior", "#0072B2", "-", "^"),
     ("10_cap", "Belief net, literature prior", "#009E73", "-", "D"),
 )
 TABLED = ("07_flat", "08_prior", "09_amort")
+# Logs written when this model was still numbered 11.
+_STEM_ALIASES = {"11_uniform": "12_uniform"}
 _PERPLEXITY = re.compile(
     r"train/perplexity=([0-9.]+); holdout/perplexity=([0-9.]+)"
 )
@@ -69,7 +71,7 @@ def collect_runs(
         logs = sorted(run_dir.glob("*/*/run.log"))
         assert logs, f"No run logs under {run_dir}"
         for path in logs:
-            stem = path.parents[1].name
+            stem = _STEM_ALIASES.get(path.parents[1].name, path.parents[1].name)
             size_name = path.parent.name
             assert size_name.startswith("n") and size_name[1:].isdigit(), path
             key = (stem, int(size_name[1:]))

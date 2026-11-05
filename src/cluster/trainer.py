@@ -65,7 +65,7 @@ def assert_finite(model):
         raise ValueError("NaN values encountered.")
 
 
-def get_cluster_prior(n_extra_clusters: int = 0):
+def get_cluster_prior(n_extra_clusters: int = 0, pseudo_counts: float = 2.0):
     ASSETS = Path(__file__).parent.parent.parent / "assets"
     # Load and prepare prior presence probabilities from literature.
     prior_presence = pd.read_csv(
@@ -102,17 +102,21 @@ def get_cluster_prior(n_extra_clusters: int = 0):
         0, 1, axis="columns"
     )  # Swap to: condition (outer), 0/1 (inner)
 
-    # Reorder columns to match training data and apply pseudo-count of 2
-    prior *= 2
+    # Reorder columns to match training data and apply pseudo-count scaling
+    prior *= pseudo_counts
     return prior.sort_index(axis="columns")
 
 
-def literature_eta(schema, x_train, n_extra_clusters: int = 0):
+def literature_eta(
+    schema, x_train, n_extra_clusters: int = 0, pseudo_counts: float = 2.0
+):
     """Cluster-based Dirichlet prior `η` aligned to the training schema."""
     if isinstance(x_train, nnx.State):
         x_train = x_train.to_pure_dict()
     df_train = pytree_to_dataframe(x_train, schema)
-    prior = get_cluster_prior(n_extra_clusters=n_extra_clusters)[df_train.columns]
+    prior = get_cluster_prior(
+        n_extra_clusters=n_extra_clusters, pseudo_counts=pseudo_counts
+    )[df_train.columns]
     eta, schema_prior = dataframe_to_pytree(prior)
     assert tree.all(tree.map(lambda x, y: jnp.all(x == y), schema, schema_prior))
     return nnx.State(eta)

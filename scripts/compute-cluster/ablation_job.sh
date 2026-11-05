@@ -38,7 +38,7 @@ if [ -z "${tag}" ]; then
 	exit 1
 fi
 
-scripts=(05_baseline.py 06_lca.py 07_flat.py 08_prior.py 09_amort.py 10_cap.py 11_uniform.py)
+scripts=(05_baseline.py 06_lca.py 07_flat.py 08_prior.py 09_amort.py 10_cap.py 12_uniform.py)
 sizes=(16 32 64 128 256 512 1024 2048 4096 8192 16384 32146)
 n_sizes="${#sizes[@]}"
 task_id="${SLURM_ARRAY_TASK_ID:-0}"

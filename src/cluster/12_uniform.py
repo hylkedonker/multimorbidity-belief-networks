@@ -11,7 +11,7 @@ posterior predictive distribution:
 where `B_i` is the set of held-out channels observed for patient `i` in `X_i^B`.
 
 Example:
-    python3 11_uniform.py
+    python3 12_uniform.py
 """
 
 from pathlib import Path

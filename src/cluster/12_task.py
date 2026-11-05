@@ -7,7 +7,7 @@ optimized directly on the ELBO with full-batch Adam. Model states are saved as
 Orbax checkpoints in `--workdir`.
 
 Example:
-    python3 02_task.py --seed=20260117 --workdir=artifacts/clustering/2_train/
+    python3 12_task.py --seed=20260117 --workdir=artifacts/clustering/12_train/
 """
 
 from pathlib import Path

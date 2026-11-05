@@ -1,17 +1,18 @@
-"""Train the full amortized belief network with a uniform emission prior.
+"""Train an amortized belief network with the literature emission prior.
 
-Same model as `10_cap.py`: an amortizing MLP and `CapLayer` with one prior
-pseudo-count per patient per cluster (`e_0 = m E_0 = m K`, `f_0 = m F_0 = m`,
-`γ_0 = m GAMMA_0 = m K`). Emission weights stay uniform, `w_{kf} ~ Dir(1)`,
-instead of the literature prior. Hold-out perplexity is evaluated from the
-posterior predictive distribution:
+Replaces the per-patient parameters (`FixedParameters`) of `05_prior.py` with
+an amortizing MLP while keeping the uniform Dirichlet prior `h_i ~ Dir(1)`
+(`FlatTopLayer` with `a_0 = E_0 / F_0 = K`, no `CapLayer`) and the
+literature-derived weight prior `w_{kf} ~ Dir(η_{kf})`. Trained directly on the
+ELBO without teacher-student distillation. Hold-out perplexity is evaluated
+from the posterior predictive distribution:
 
     p_BN(X_i^B | X_i^A) = E_{q(h_i | X_i^A) q(w)}[ Π_{f ∈ B_i} (h_i w_f)_{x_if^B} ],
 
 where `B_i` is the set of held-out channels observed for patient `i` in `X_i^B`.
 
 Example:
-    python3 12_uniform.py
+    python3 06_amort.py
 """
 
 from pathlib import Path
@@ -22,18 +23,17 @@ jax.config.update("jax_enable_x64", True)
 
 from absl import app, flags, logging
 from flax import nnx
-from jax.nn import softmax
 import jax.numpy as jnp
-from ml_collections import ConfigDict, config_flags
+from ml_collections import config_flags
 
 from metrics import predictive_perplexity
 from trainer import (
-    build_model,
+    build_flat_amortized,
+    literature_eta,
     load_train_holdout_subset,
     sample_posterior,
     train_model,
 )
-from tree_utils import tree_len
 
 
 FLAGS = flags.FLAGS
@@ -53,34 +53,26 @@ config_flags.DEFINE_config_file(
 def main(_):
     cfg = FLAGS.config
     logging.info(f"Hyperparameters:\n{cfg}")
+    a_0 = cfg.E_0 / cfg.F_0
+    logging.info(
+        f"Amortized flat-top model: a_0={a_0:g} "
+        f"(E_0={cfg.E_0:g}, F_0={cfg.F_0:g}), K={cfg.NETWORK_SIZE[-1]}, "
+        f"amortize={cfg.AMORTIZE_NETWORK}"
+    )
 
-    _schema, x_train_a, x_train_b = load_train_holdout_subset(
+    schema, x_train_a, x_train_b = load_train_holdout_subset(
         Path(FLAGS.dataset),
         seed=cfg.SEED,
         m_samples=cfg.M_SAMPLES,
     )
+    eta = literature_eta(schema, x_train_a)
     x_train_a = nnx.State(x_train_a)
     x_train_b = nnx.State(x_train_b)
-    m_train = tree_len(x_train_a)
-
-    cap_config = ConfigDict(cfg)
-    cap_config.update(
-        E_0=m_train * cfg.E_0,
-        F_0=m_train * cfg.F_0,
-        GAMMA_0=m_train * cfg.GAMMA_0,
-    )
-    a_0 = cap_config.E_0 / cap_config.F_0
-    logging.info(
-        f"Amortized CapLayer model, uniform emissions: η={cfg.ETA_1}, "
-        f"E[c]={a_0:g} (e_0={cap_config.E_0:g}, f_0={cap_config.F_0:g}), "
-        f"γ_0={cap_config.GAMMA_0:g}, K={cfg.NETWORK_SIZE[-1]}, "
-        f"amortize={cap_config.AMORTIZE_NETWORK}"
-    )
 
     rngs = nnx.Rngs(cfg.SEED)
-    model = build_model(rngs.params(), x_train_a, cap_config, prior_eta1=cfg.ETA_1)
-    logging.info("Start training uniform CapLayer model.")
-    train_model(rngs(), model, x_train_a, cap_config)
+    model = build_flat_amortized(rngs.params(), x_train_a, cfg, prior_eta1=eta)
+    logging.info("Start training amortized model.")
+    train_model(rngs(), model, x_train_a, cfg)
 
     # Membership from the training split only; do not pass `x_train_b`.
     h_samples, w_samples = sample_posterior(
@@ -92,14 +84,11 @@ def main(_):
     hidden = model.transform(x_train_a)
     mean_max_p = hidden.max(axis=-1).mean()
     entropy = -(hidden * jnp.log(hidden + 1e-15)).sum(axis=-1).mean()
-    c_mean = jnp.exp(model.cap_layer.ln_c_a - model.cap_layer.ln_c_b)
-    r_mean = softmax(model.cap_layer.ln_r_conc)
 
     logging.info(
-        f"Uniform cap prior: train/perplexity={pp_train:.4f}; "
+        f"Amortized flat prior: train/perplexity={pp_train:.4f}; "
         f"holdout/perplexity={pp_holdout:.4f}; "
-        f"mean_max_p={mean_max_p:.3f}; H[h]={entropy:.3f}; "
-        f"E_q[c]={c_mean:.4g}; E_q[r]={r_mean}"
+        f"mean_max_p={mean_max_p:.3f}; H[h]={entropy:.3f}"
     )
 
 

@@ -7,7 +7,7 @@ probabilities of the 14 chronic disease categories (`w_{Gk} = 1 - Π_{f ∈ G} w
 and hold-out perplexity to `--output`.
 
 Example:
-    python3 13_dial.py --config.M_SAMPLES=2048 --pseudo_counts=16 --output=runs/dial/n2048_eta16/marginal.tsv
+    python3 10_dial.py --config.M_SAMPLES=2048 --pseudo_counts=256 --output=runs/dial/n2048_eta256/marginal.tsv
 """
 
 from pathlib import Path

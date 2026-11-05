@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Draw the 4x4 prior-dial figure after the `13_dial.py` runs exist.
+# Draw the 4x4 prior-dial figure after the `10_dial.py` runs exist.
 #
 # Separate from the GPU array. Usage (on Vaxtron):
 #
@@ -7,7 +7,7 @@
 #
 # `tag` selects the image and the output directory
 # ${PROJECT_ROOT}/runs/<tag>/figures/. Each run directory contains
-# `**/marginal.tsv` files written by `13_dial.py`.
+# `**/marginal.tsv` files written by `10_dial.py`.
 #
 # Export PROJECT_ROOT before sbatch. Point --output and --error at
 # ${PROJECT_ROOT}/logs/. This script is not submitted by CI.
@@ -68,6 +68,6 @@ apptainer exec \
 	--env MPLCONFIGDIR="${mpl_dir}" \
 	--env HOME="${out_dir}" \
 	"${sif}" \
-	python3 /app/src/cluster/14_dial_figures.py \
+	python3 /app/src/cluster/11_dial_figures.py \
 	--output "${out_dir}" \
 	"${run_args[@]}"

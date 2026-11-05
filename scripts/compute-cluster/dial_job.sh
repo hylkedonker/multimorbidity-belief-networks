@@ -47,7 +47,7 @@ size="${sizes[$((task_id % n_sizes))]}"
 
 sif="${PROJECT_ROOT}/apptainer/images/${PROJECT_NAME}_${tag}_cuda.sif"
 data_dir="${PROJECT_ROOT}/jobs/input"
-run_dir="${PROJECT_ROOT}/runs/${tag}/13_dial/n${size}_eta${eta}"
+run_dir="${PROJECT_ROOT}/runs/${tag}/10_dial/n${size}_eta${eta}"
 
 echo "TAG=${tag}"
 echo "M_SAMPLES=${size}"
@@ -85,5 +85,5 @@ apptainer exec \
 	--nv \
 	--env JAX_ENABLE_X64=True \
 	"${sif}" \
-	sh -c "ulimit -n 4096 && python3 /app/src/cluster/13_dial.py --dataset=/data --config.M_SAMPLES='${size}' --pseudo_counts='${eta}' --output=/out/marginal.tsv" \
+	sh -c "ulimit -n 4096 && python3 /app/src/cluster/10_dial.py --dataset=/data --config.M_SAMPLES='${size}' --pseudo_counts='${eta}' --output=/out/marginal.tsv" \
 	2>&1 | tee "${run_dir}/run.log"

@@ -1,12 +1,12 @@
 """Draw the 4x4 prior-dial marginal sparkbar matrix figure.
 
 Reads `marginal.tsv` files produced across the 4x4 grid of cohort sizes
-`m ∈ {16, 128, 2048, 32146}` and prior pseudo-counts `η_0 ∈ {2, 16, 256, 4096}`,
+`m ∈ {16, 128, 2048, 32146}` and prior pseudo-counts `η_0 ∈ {0.125, 2, 256, 32768}`,
 and renders a compact 4x4 small-multiple sparkbar matrix (`dial_marginal_grid.pdf`
 and `dial_marginal_grid.png`) suitable for single-page width in PMLR format.
 
 Example:
-    python3 14_dial_figures.py --output=artifacts --runs=runs/dial
+    python3 11_dial_figures.py --output=artifacts --runs=runs/dial
 """
 
 import argparse

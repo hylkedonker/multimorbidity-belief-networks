@@ -8,7 +8,7 @@ class responsibilities `γ_ik = p(z_i = k | X_i^A, θ̂)` from the training spli
 where `B_i` is the set of held-out channels observed for patient `i` in `X_i^B`.
 
 Example:
-    python3 06_lca.py
+    python3 03_lca.py
 """
 
 from pathlib import Path

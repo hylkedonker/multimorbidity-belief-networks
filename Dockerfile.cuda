@@ -19,6 +19,7 @@ RUN JAX_VER="$(python -c 'import importlib.metadata as m; print(m.version("jax")
         "absl-py>=2.0.0" \
         "flax>=0.12.1,<0.13" \
         "jaxtyping" \
+        "matplotlib" \
         "ml_collections" \
         "numpy" \
         "optax" \

@@ -28,6 +28,7 @@ RUN JAX_VER="$(python -c 'import importlib.metadata as m; print(m.version("jax")
         "scikit-learn" \
         "statkit>=1.0.3,<2" \
         "stepmix>=3,<4" \
+        "wandb>=0.28.2,<0.29" \
     && rm -f /tmp/jax-pins.txt
 
 ENV PYTHONPATH=/app/src/cluster \

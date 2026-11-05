@@ -110,17 +110,17 @@ def plot_sparkbar_matrix(df: pd.DataFrame, output_path: Path) -> None:
     n_cats = len(CATEGORIES)
     y_pos = np.arange(n_cats)
 
-    fig = plt.figure(figsize=(6.8, 5.8))
+    fig = plt.figure(figsize=(6.8, 7.5))
     outer = gridspec.GridSpec(
         n_rows,
         n_cols,
         figure=fig,
         wspace=0.09,
-        hspace=0.12,
-        left=0.22,
+        hspace=0.09,
+        left=0.21,
         right=0.99,
-        top=0.91,
-        bottom=0.09,
+        top=0.92,
+        bottom=0.07,
     )
 
     for r, eta_0 in enumerate(DIAL_PSEUDO_COUNTS):
@@ -195,11 +195,20 @@ def plot_sparkbar_matrix(df: pd.DataFrame, output_path: Path) -> None:
                     ax.set_yticks(y_pos)
                     ax.set_yticklabels(
                         [cat.capitalize() for cat in CATEGORIES],
-                        fontsize=8.0,
+                        fontsize=6.8,
                     )
                     for tick_label, cat in zip(ax.get_yticklabels(), CATEGORIES):
                         tick_label.set_color(GROUP_COLOURS[cat])
                     ax.tick_params(axis="y", length=1.8, pad=2)
+                    eta_str = (
+                        f"{int(eta_0):,}" if eta_0 >= 1.0 else f"{eta_0:g}"
+                    )
+                    ax.set_ylabel(
+                        f"$\\eta_0 = {eta_str}$",
+                        fontsize=9.0,
+                        fontweight="bold",
+                        labelpad=6,
+                    )
                 else:
                     ax.set_yticks([])
 
@@ -237,21 +246,6 @@ def plot_sparkbar_matrix(df: pd.DataFrame, output_path: Path) -> None:
                     ha="center",
                     va="bottom",
                     fontsize=9.5,
-                    fontweight="bold",
-                )
-
-            if c == 0:
-                cell_box = outer[r, c].get_position(fig)
-                eta_str = (
-                    f"{int(eta_0):,}" if eta_0 >= 1.0 else f"{eta_0:g}"
-                )
-                fig.text(
-                    0.005,
-                    0.5 * (cell_box.y0 + cell_box.y1),
-                    f"$\\eta_0 = {eta_str}$",
-                    ha="left",
-                    va="center",
-                    fontsize=9.0,
                     fontweight="bold",
                 )
 

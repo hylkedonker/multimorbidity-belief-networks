@@ -4,10 +4,12 @@ Varies the cohort size `m` (`--config.M_SAMPLES`) and the total prior pseudo-cou
 `η_0` (`--pseudo_counts`) on the literature-derived weight prior
 `w_{kf} ~ Dir(η_{kf})`, where `Σ_l η_{kfl} = η_0`. Writes the posterior marginal
 probabilities of the 14 chronic disease categories (`w_{Gk} = 1 - Π_{f ∈ G} w_{kf0}`)
-to `--output`.
+to `--output`, along with `seed` and the training-set evidence lower bound
+`elbo`. A larger value is a smaller gap to the true posterior,
+`log p(x) - elbo = KL(q || p(z | x))`.
 
 Example:
-    python3 10_dial.py --config.M_SAMPLES=2048 --pseudo_counts=256 --output=artifacts/10_dial/n2048_eta256/marginal.tsv
+    python3 10_dial.py --config.M_SAMPLES=2048 --pseudo_counts=256 --seed=0 --output=artifacts/10_dial/n2048_eta256/seed0/marginal.tsv
 """
 
 from pathlib import Path
@@ -27,9 +29,10 @@ import pandas as pd
 
 from trainer import (
     build_model,
-     get_cluster_prior,
+    get_cluster_prior,
     literature_eta,
     load_dataset,
+    loss_fn,
     train_model,
 )
 from tree_utils import sample_dirichlet_pytree, subset_patients, tree_len
@@ -56,6 +59,11 @@ flags.DEFINE_integer(
     "s_marginal_samples",
     1024,
     "Number of Dirichlet posterior draws for marginal credible intervals.",
+)
+flags.DEFINE_integer(
+    "seed",
+    42,
+    "Random seed for the patient subset and training.",
 )
 config_flags.DEFINE_config_file(
     "config",
@@ -122,11 +130,13 @@ def summarize_category_marginals(
 def main(_):
     cfg = FLAGS.config
     pseudo_counts = FLAGS.pseudo_counts
+    seed = FLAGS.seed
     logging.info(f"Hyperparameters:\n{cfg}")
+    logging.info(f"seed={seed}")
 
     schema, x_train_full, _ = load_dataset(Path(FLAGS.dataset))
     x_train = subset_patients(
-        random.key(cfg.SEED), x_train_full.to_pure_dict(), cfg.M_SAMPLES
+        random.key(seed), x_train_full.to_pure_dict(), cfg.M_SAMPLES
     )
     eta = literature_eta(schema, x_train, pseudo_counts=pseudo_counts)
     x_train = nnx.State(x_train)
@@ -140,12 +150,12 @@ def main(_):
     )
     a_0 = cap_config.E_0 / cap_config.F_0
     logging.info(
-        f"Prior-dial CapLayer model: m={m_train}, η_0={pseudo_counts:g}, "
+        f"Prior-dial CapLayer model: seed={seed}, m={m_train}, η_0={pseudo_counts:g}, "
         f"E[c]={a_0:g} (e_0={cap_config.E_0:g}, f_0={cap_config.F_0:g}), "
         f"γ_0={cap_config.GAMMA_0:g}, K={cfg.NETWORK_SIZE[-1]}"
     )
 
-    rngs = nnx.Rngs(cfg.SEED)
+    rngs = nnx.Rngs(seed)
     # Initialize parameters at the reference scale (η_0 = 2) so all dial rows
     # share identical initial weights and avoid loggamma underflow when η_0 < 1.
     eta_init = literature_eta(schema, x_train, pseudo_counts=2.0)
@@ -159,8 +169,12 @@ def main(_):
     c_mean = float(jnp.exp(model.cap_layer.ln_c_a - model.cap_layer.ln_c_b))
     r_mean = jnp.asarray(softmax(model.cap_layer.ln_r_conc))
 
+    nelbo = float(loss_fn(rngs(), model, x_train))
+    assert np.isfinite(nelbo), nelbo
+    elbo = -nelbo
     logging.info(
-        f"Prior dial (m={m_train}, η_0={pseudo_counts:g}): "
+        f"Prior dial (m={m_train}, η_0={pseudo_counts:g}, seed={seed}): "
+        f"elbo={elbo:.4f}; "
         f"mean_max_p={mean_max_p:.3f}; H[h]={entropy:.3f}; "
         f"E_q[c]={c_mean:.4g}; E_q[r]={r_mean}"
     )
@@ -180,6 +194,8 @@ def main(_):
         )
         df_marginal["patients"] = m_train
         df_marginal["pseudo_counts"] = pseudo_counts
+        df_marginal["seed"] = seed
+        df_marginal["elbo"] = elbo
         out_path = Path(FLAGS.output)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         df_marginal.to_csv(out_path, sep="\t", index=False)

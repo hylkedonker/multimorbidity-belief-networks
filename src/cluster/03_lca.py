@@ -8,7 +8,7 @@ class responsibilities `γ_ik = p(z_i = k | X_i^A, θ̂)` from the training spli
 where `B_i` is the set of held-out channels observed for patient `i` in `X_i^B`.
 
 Example:
-    python3 06_lca.py
+    python3 03_lca.py
 """
 
 from pathlib import Path
@@ -34,7 +34,7 @@ from utils import pytree_to_dataframe
 FLAGS = flags.FLAGS
 flags.DEFINE_string(
     "dataset",
-    str(Path(__file__).parent.parent.parent / "artifacts" / "1_classify"),
+    str(Path(__file__).parent.parent.parent / "artifacts" / "01_classify"),
     "Path to the dataset directory.",
 )
 config_flags.DEFINE_config_file(

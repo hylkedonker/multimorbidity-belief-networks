@@ -11,7 +11,7 @@ predictive distribution:
 where `B_i` is the set of held-out channels observed for patient `i` in `X_i^B`.
 
 Example:
-    python3 08_prior.py
+    python3 05_prior.py
 """
 
 from pathlib import Path
@@ -38,7 +38,7 @@ from trainer import (
 FLAGS = flags.FLAGS
 flags.DEFINE_string(
     "dataset",
-    str(Path(__file__).parent.parent.parent / "artifacts" / "1_classify"),
+    str(Path(__file__).parent.parent.parent / "artifacts" / "01_classify"),
     "Path to the dataset directory.",
 )
 config_flags.DEFINE_config_file(

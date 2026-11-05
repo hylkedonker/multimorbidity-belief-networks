@@ -5,14 +5,14 @@ written by the ablation array and writes two figures, training perplexity and
 hold-out perplexity, on a logarithmic patient axis.
 
 The figure shows four series: the single-cluster baseline, latent class
-analysis, the full belief net with a uniform emission prior (`11_uniform.py`),
-and the full belief net with the literature emission prior (`10_cap.py`).
-The unamortized uniform model (`07_flat.py`) and the literature-prior
-ablations without the amortizer or without `CapLayer` (`08_prior.py`,
-`09_amort.py`) are written to the table only.
+analysis, the full belief net with a uniform emission prior (`08_uniform.py`),
+and the full belief net with the literature emission prior (`07_cap.py`).
+The unamortized uniform model (`04_flat.py`) and the literature-prior
+ablations without the amortizer or without `CapLayer` (`05_prior.py`,
+`06_amort.py`) are written to the table only.
 
 Example:
-    python3 12_figures.py --output=figures --runs=runs/one --runs=runs/two
+    python3 09_figures.py --output=artifacts/09_figures --runs=runs/one --runs=runs/two
 """
 
 import argparse
@@ -26,12 +26,12 @@ COHORT_SIZES = [16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32146]
 # Plotted series, in legend order. Literature-prior ablations that sit on the
 # same curve, and the uniform model without `CapLayer`, stay in the table.
 PLOTTED = (
-    ("05_baseline", "Baseline, $K = 1$", "#000000", "-", "o"),
-    ("06_lca", "Latent class analysis", "#E69F00", "-", "s"),
-    ("11_uniform", "Belief net, uniform prior", "#0072B2", "-", "^"),
-    ("10_cap", "Belief net, literature prior", "#009E73", "-", "D"),
+    ("02_baseline", "Baseline, $K = 1$", "#000000", "-", "o"),
+    ("03_lca", "Latent class analysis", "#E69F00", "-", "s"),
+    ("08_uniform", "Belief net, uniform prior", "#0072B2", "-", "^"),
+    ("07_cap", "Belief net, literature prior", "#009E73", "-", "D"),
 )
-TABLED = ("07_flat", "08_prior", "09_amort")
+TABLED = ("04_flat", "05_prior", "06_amort")
 _PERPLEXITY = re.compile(
     r"train/perplexity=([0-9.]+); holdout/perplexity=([0-9.]+)"
 )
@@ -176,7 +176,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=Path,
         help="Directory of <script>/n<size>/run.log trees. Repeat to merge runs.",
     )
-    parser.add_argument("--output", required=True, type=Path, help="Figure directory.")
+    parser.add_argument(
+        "--output",
+        default=Path(__file__).parent.parent.parent / "artifacts" / "09_figures",
+        type=Path,
+        help="Artifact directory for 09_figures.",
+    )
     return parser.parse_args(argv)
 
 

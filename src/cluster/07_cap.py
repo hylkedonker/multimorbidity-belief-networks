@@ -1,6 +1,6 @@
 """Train the full amortized belief network with `CapLayer` hyperpriors.
 
-Extends `09_amort.py` by restoring `CapLayer` with one prior pseudo-count per
+Extends `06_amort.py` by restoring `CapLayer` with one prior pseudo-count per
 patient per cluster (`e_0 = m E_0 = m K`, `f_0 = m F_0 = m`, `γ_0 = m GAMMA_0 = m K`),
 keeping the literature-derived weight prior `w_{kf} ~ Dir(η_{kf})` and the
 amortizing MLP trained directly on the ELBO. Hold-out perplexity is evaluated
@@ -11,7 +11,7 @@ from the posterior predictive distribution:
 where `B_i` is the set of held-out channels observed for patient `i` in `X_i^B`.
 
 Example:
-    python3 10_cap.py
+    python3 07_cap.py
 """
 
 from pathlib import Path
@@ -40,7 +40,7 @@ from tree_utils import tree_len
 FLAGS = flags.FLAGS
 flags.DEFINE_string(
     "dataset",
-    str(Path(__file__).parent.parent.parent / "artifacts" / "1_classify"),
+    str(Path(__file__).parent.parent.parent / "artifacts" / "01_classify"),
     "Path to the dataset directory.",
 )
 config_flags.DEFINE_config_file(

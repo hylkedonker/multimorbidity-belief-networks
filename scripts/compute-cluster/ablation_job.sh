@@ -74,6 +74,10 @@ case "${devices}" in
 	*cuda* | *Cuda* | *gpu* | *Gpu*) ;;
 	*)
 		>&2 echo "Error: JAX did not see a GPU (${devices})."
+		if [ -n "${SLURM_ARRAY_JOB_ID:-}" ]; then
+			>&2 echo "Holding pending tasks of array ${SLURM_ARRAY_JOB_ID}."
+			scontrol hold "${SLURM_ARRAY_JOB_ID}"
+		fi
 		exit 1
 		;;
 esac

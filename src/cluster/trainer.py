@@ -159,9 +159,11 @@ def load_train_holdout_subset(
     """
     schema, x_train, _ = load_dataset(data_dir)
     key_subset, key_split = random.split(random.key(seed), 2)
-    x_subset = subset_patients(key_subset, x_train.to_pure_dict(), m_samples)
     x_train_a, x_train_b = pytree_holdout_split(
-        key_split, x_subset, test_size=test_size
+        key_split, x_train.to_pure_dict(), test_size=test_size
+    )
+    x_train_a, x_train_b = subset_patients(
+        key_subset, (x_train_a, x_train_b), m_samples
     )
     n_channels = len(tree.leaves(x_train_a))
     logging.info(
@@ -258,11 +260,15 @@ def train_model(key, model: nnx.Module, X_train, config: ConfigDict):
 
     eval_every = 10
     for step in range(config.NUM_EPOCHS):
-        shuffled_indices = rngs.permutation(jnp.arange(m_train))
-        for i in range(steps_per_epoch):
-            x_batch = next_batch(i, shuffled_indices, batch_size, X_train)
-            train_step(rngs(), model, x_batch, optimizer, metrics)
+        if isinstance(model.amortiser, FixedParameters):
+            train_step(rngs(), model, X_train, optimizer, metrics)
             assert_finite(model)
+        else:
+            shuffled_indices = rngs.permutation(jnp.arange(m_train))
+            for i in range(steps_per_epoch):
+                x_batch = next_batch(i, shuffled_indices, batch_size, X_train)
+                train_step(rngs(), model, x_batch, optimizer, metrics)
+                assert_finite(model)
 
         if step % eval_every == 0:
             eval_step(rngs(), model, X_train, metrics)

@@ -2,11 +2,12 @@
 
 ## Naming & Organization Convention
 
-Tasks, assets, and artifacts share one name: a zero-padded sequence number plus a short descriptive slug, usually a verb and an object (`<NN_slug>`).
+Reusable model code lives in the installable package `src/omninomial_belief_net/`. Pipeline tasks, assets, and artifacts share one name: a zero-padded sequence number plus a short descriptive slug, usually a verb and an object (`<NN_slug>`).
 
 ```
 .
-├── src/cluster/          # Tasks: executable scripts and notebooks in pipeline order
+├── src/omninomial_belief_net/ # Installable package (`omninomial-belief-net`)
+├── analysis/                  # Tasks: executable scripts and notebooks in pipeline order
 │   ├── 01_classify.ipynb
 │   ├── 02_baseline.py
 │   ├── ...
@@ -16,8 +17,8 @@ Tasks, assets, and artifacts share one name: a zero-padded sequence number plus 
 │   ├── 12_task.py
 │   ├── 13_sensitivity_analysis.ipynb
 │   └── 14_annotate.ipynb
-├── assets/               # Static (read-only) input files
-└── artifacts/            # Task outputs organized by matching task subfolder
+├── assets/                    # Static (read-only) input files
+└── artifacts/                 # Task outputs organized by matching task subfolder
     ├── 01_classify/
     ├── 09_figures/
     ├── 10_dial/
@@ -27,7 +28,7 @@ Tasks, assets, and artifacts share one name: a zero-padded sequence number plus 
     └── 14_annotate/
 ```
 
-- **Tasks (`src/cluster/<NN_slug>.{py,ipynb}`):** Numbered sequentially so execution order is lexicographical. Inserting or reordering a step renumbers all subsequent tasks and their matching `assets/<NN_slug>/` and `artifacts/<NN_slug>/` folders.
+- **Tasks (`analysis/<NN_slug>.{py,ipynb}`):** Numbered sequentially so execution order is lexicographical. Inserting or reordering a step renumbers all subsequent tasks and their matching `assets/<NN_slug>/` and `artifacts/<NN_slug>/` folders.
 - **Assets (`assets/<NN_slug>/...`):** Read-only static inputs consumed by a task.
 - **Artifacts (`artifacts/<NN_slug>/...`):** Outputs produced by `<NN_slug>` (checkpoints, TSV summaries, publication figures) and consumed by downstream tasks.
 

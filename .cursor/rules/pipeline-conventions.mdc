@@ -7,7 +7,7 @@ alwaysApply: true
 
 Tasks, assets, and artifacts share one name: a zero-padded sequence number plus a short descriptive slug, usually a verb and an object (`<NN_slug>`).
 
-- **Tasks:** `src/cluster/<NN_slug>.{py,ipynb}` (e.g., `src/cluster/01_classify.ipynb`, `src/cluster/10_dial.py`, `src/cluster/11_dial_figures.py`, `src/cluster/12_task.py`).
+- **Tasks:** `analysis/<NN_slug>.{py,ipynb}` (e.g., `analysis/01_classify.ipynb`, `analysis/10_dial.py`, `analysis/11_dial_figures.py`, `analysis/12_task.py`).
 - **Assets:** `assets/<NN_slug>/...` for task-specific static inputs.
 - **Artifacts:** `artifacts/<NN_slug>/...` for all outputs of task `<NN_slug>` (e.g., `artifacts/01_classify/`, `artifacts/09_figures/`, `artifacts/10_dial/`, `artifacts/11_dial_figures/`, `artifacts/12_task/`, `artifacts/13_sensitivity_analysis/`, `artifacts/14_annotate/`).
 - Renumbering or inserting a task renumbers subsequent tasks and their corresponding `assets/<NN_slug>/` and `artifacts/<NN_slug>/` directories.

@@ -1,4 +1,4 @@
-# GPU JAX image for the ablation scripts in `src/cluster/`.
+# GPU JAX image for the analysis scripts in `analysis/`.
 # The NVIDIA base image ships its own jax/jaxlib. Pip must not replace them.
 FROM ghcr.io/nvidia/jax:jax
 
@@ -8,7 +8,9 @@ RUN apt-get update \
     && apt-get install --yes --no-install-recommends git \
     && rm -rf /var/lib/apt/lists/*
 
-COPY src/cluster /app/src/cluster
+COPY pyproject.toml README.md /app/
+COPY src/omninomial_belief_net /app/src/omninomial_belief_net
+COPY analysis /app/analysis
 COPY assets /app/assets
 
 # Pin the base image's JAX so a dependency cannot swap in a CPU wheel.
@@ -17,6 +19,7 @@ RUN JAX_VER="$(python -c 'import importlib.metadata as m; print(m.version("jax")
     && printf 'jax==%s\njaxlib==%s\n' "$JAX_VER" "$JAXLIB_VER" > /tmp/jax-pins.txt \
     && pip install --no-cache-dir --ignore-requires-python -c /tmp/jax-pins.txt \
         "absl-py>=2.0.0" \
+        "einops>=0.8.1,<0.9" \
         "flax>=0.12.1,<0.13" \
         "jaxtyping" \
         "matplotlib" \
@@ -29,12 +32,13 @@ RUN JAX_VER="$(python -c 'import importlib.metadata as m; print(m.version("jax")
         "statkit>=1.0.3,<2" \
         "stepmix>=3,<4" \
         "wandb>=0.28.2,<0.29" \
+    && pip install --no-cache-dir --ignore-requires-python --no-deps /app \
     && rm -f /tmp/jax-pins.txt
 
-ENV PYTHONPATH=/app/src/cluster \
+ENV PYTHONPATH=/app/analysis \
     JAX_ENABLE_X64=True \
     PYTHONUNBUFFERED=1
 
-WORKDIR /app/src/cluster
+WORKDIR /app/analysis
 
 CMD ["python3", "-c", "import jax; print(jax.devices())"]

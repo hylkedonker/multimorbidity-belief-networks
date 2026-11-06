@@ -69,6 +69,6 @@ apptainer exec \
 	--env MPLCONFIGDIR="${mpl_dir}" \
 	--env HOME="${out_dir}" \
 	"${sif}" \
-	python3 /app/src/cluster/09_figures.py \
+	python3 /app/analysis/09_figures.py \
 	--output "${out_dir}" \
 	"${run_args[@]}"

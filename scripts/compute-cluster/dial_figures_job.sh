@@ -69,7 +69,7 @@ apptainer exec \
 	--env MPLCONFIGDIR="${mpl_dir}" \
 	--env HOME="${out_dir}" \
 	"${sif}" \
-	python3 /app/src/cluster/11_dial_figures.py \
+	python3 /app/analysis/11_dial_figures.py \
 	--output "${out_dir}" \
 	--n-best 10 \
 	"${run_args[@]}"

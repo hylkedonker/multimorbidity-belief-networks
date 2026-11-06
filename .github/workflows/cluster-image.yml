@@ -20,7 +20,9 @@ on:
     paths:
       - Dockerfile.cuda
       - .dockerignore
-      - src/cluster/**
+      - pyproject.toml
+      - src/omninomial_belief_net/**
+      - analysis/**
       - assets/**
       - scripts/compute-cluster/**
       - .github/workflows/cluster-image.yml

@@ -15,17 +15,17 @@ from jaxtyping import Array, Float, PyTree
 from flax import nnx
 import numpy as np
 
-from math_utils import (
+from omninomial_belief_net.math_utils import (
     kl_div_dirichlet,
     kl_div_gamma,
     sample_marginal_kl_div_dirichlet,
 )
-from nets import MLP
-from tree_utils import (
+from omninomial_belief_net.nets import MLP
+from omninomial_belief_net.tree_utils import (
     sum_leaves,
     tree_full_like,
 )
-from utils import ArraySlot
+from omninomial_belief_net.utils import ArraySlot
 
 default_initializer = nnx.initializers.truncated_normal()
 
@@ -260,7 +260,7 @@ class BottomWeightLayer(nnx.Module):
         """`β` for `q(w) = Dir(β)`, with `β_0 = η_0 + x_0`."""
         p_k = softmax(self.gamma, axis=0)
         return tree.map(
-            lambda eta, x_0, xi: eta + x_0 * p_k * softmax(xi, axis=-1),
+            lambda η, x_0, ξ: η + x_0 * p_k * softmax(ξ, axis=-1),
             self.η.get_value(),
             self.x_0.get_value(),
             self.xi.get_value(),

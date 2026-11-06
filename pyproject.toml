@@ -1,5 +1,5 @@
 [project]
-name = "multimorbidity"
+name = "omninomial-belief-net"
 version = "0.1.0"
 description = "Language processing tools for project integrated multimorbidity care"
 authors = [
@@ -35,6 +35,10 @@ dependencies = [
     "wandb (>=0.28.2,<0.29.0)",
     "stepmix (>=3.0.0,<4.0.0)",
 ]
+
+
+[tool.poetry]
+packages = [{include = "omninomial_belief_net", from = "src"}]
 
 
 [build-system]

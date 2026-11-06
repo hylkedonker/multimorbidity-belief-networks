@@ -27,7 +27,7 @@ from ml_collections import ConfigDict, config_flags
 import numpy as np
 import pandas as pd
 
-from trainer import (
+from omninomial_belief_net.trainer import (
     build_model,
     get_cluster_prior,
     literature_eta,
@@ -35,14 +35,18 @@ from trainer import (
     loss_fn,
     train_model,
 )
-from tree_utils import sample_dirichlet_pytree, subset_patients, tree_len
-from utils import pytree_to_dataframe, split_column_level
+from omninomial_belief_net.tree_utils import (
+    sample_dirichlet_tree,
+    subset_patients,
+    tree_len,
+)
+from omninomial_belief_net.utils import pytree_to_dataframe, split_column_level
 
 
 FLAGS = flags.FLAGS
 flags.DEFINE_string(
     "dataset",
-    str(Path(__file__).parent.parent.parent / "artifacts" / "01_classify"),
+    str(Path(__file__).parent.parent / "artifacts" / "01_classify"),
     "Path to the dataset directory.",
 )
 flags.DEFINE_float(
@@ -52,7 +56,7 @@ flags.DEFINE_float(
 )
 flags.DEFINE_string(
     "output",
-    str(Path(__file__).parent.parent.parent / "artifacts" / "10_dial" / "marginal.tsv"),
+    str(Path(__file__).parent.parent / "artifacts" / "10_dial" / "marginal.tsv"),
     "TSV path to write the 14-category marginal posterior draws.",
 )
 flags.DEFINE_integer(
@@ -97,7 +101,7 @@ def sample_category_marginals(
     # `bottom_layer` returns an `nnx.State`. `flatten_dict` only accepts a dict.
     if isinstance(betas, nnx.State):
         betas = betas.to_pure_dict()
-    w_samples = sample_dirichlet_pytree(key, betas, n_samples)
+    w_samples = sample_dirichlet_tree(key, betas, shape=(n_samples, n_clusters))
     w_flat = tree.map(
         lambda x: x.reshape(n_samples * n_clusters, x.shape[-1]), w_samples
     )

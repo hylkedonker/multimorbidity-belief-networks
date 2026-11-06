@@ -26,10 +26,10 @@ COHORT_SIZES = [16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32146]
 # Plotted series, in legend order. Literature-prior ablations that sit on the
 # same curve, and the uniform model without `CapLayer`, stay in the table.
 PLOTTED = (
-    ("02_baseline", "Baseline, $K = 1$", "#000000", "-", "o"),
-    ("03_lca", "Latent class analysis", "#E69F00", "-", "s"),
-    ("08_uniform", "Belief net, uniform prior", "#0072B2", "-", "^"),
-    ("07_cap", "Belief net, literature prior", "#009E73", "-", "D"),
+    ("02_baseline", "Baseline, $K = 1$", "tab:blue", "-", "o"),
+    ("03_lca", "Latent class analysis", "tab:orange", "-", "s"),
+    ("08_uniform", "Belief net, uniform prior", "tab:green", "-", "^"),
+    ("07_cap", "Belief net, literature prior", "tab:red", "-", "D"),
 )
 TABLED = ("04_flat", "05_prior", "06_amort")
 _PERPLEXITY = re.compile(
@@ -118,44 +118,60 @@ def plot_perplexity(
     path: Path,
     rows: dict[tuple[str, int], tuple[float, float]],
     column: int,
-    title: str,
+    ylabel: str,
 ) -> None:
     """Plot one perplexity panel against cohort size.
 
+    The panel is `4` by `3` inches, with both axes gridded and the perplexity
+    axis starting at `1`, the value of a perfect prediction. The panel name is
+    the y-axis label.
+
     Args:
-        path: Figure path. The PDF is written beside a `.png` suffix.
+        path: Figure path. Writes `.png`, `.pdf`, `.svg`, and `.eps`.
         rows: Perplexity records keyed by `(stem, cohort size)`.
         column: `0` for train perplexity and `1` for hold-out perplexity.
-        title: Axes title.
+        ylabel: Y-axis label, naming the perplexity split.
     """
-    fig, ax = plt.subplots(figsize=(6.8, 4.4))
+    fig, ax = plt.subplots(figsize=(4, 3))
     for stem, label, color, linestyle, marker in PLOTTED:
         perplexity = [rows[(stem, size)][column] for size in COHORT_SIZES]
+        assert min(perplexity) >= 1.0, (stem, min(perplexity))
         ax.plot(
             COHORT_SIZES,
             perplexity,
             color=color,
             linestyle=linestyle,
             marker=marker,
-            markersize=5,
-            linewidth=1.6,
+            markersize=4,
+            linewidth=1.2,
             label=label,
         )
     ax.set_xscale("log")
     ax.set_xticks(COHORT_SIZES)
     ax.set_xticklabels(
-        [f"{size:,}" for size in COHORT_SIZES], rotation=45, ha="right"
+        [f"{size:,}" for size in COHORT_SIZES],
+        rotation=45,
+        ha="right",
+        fontsize=8,
     )
-    ax.set_xlabel("Patients")
-    ax.set_ylabel("Perplexity")
-    ax.set_title(title)
-    ax.grid(axis="y", color="0.85", linewidth=0.6)
-    ax.legend(frameon=False)
+    ax.tick_params(axis="y", labelsize=8)
+    ax.set_xlabel("Patients", fontsize=9)
+    ax.set_ylabel(ylabel, fontsize=9)
+    # Perplexity is bounded below by 1, a perfect predictive distribution.
+    ax.set_ylim(bottom=1.0)
+    ax.set_axisbelow(True)
+    ax.grid(True, color="0.85", linewidth=0.6)
+    legend = ax.legend(
+        frameon=True, fontsize=8, fancybox=False, edgecolor="0.8", framealpha=1.0
+    )
+    legend.get_frame().set_linewidth(0.6)
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     fig.tight_layout()
     fig.savefig(path.with_suffix(".png"), dpi=200)
     fig.savefig(path.with_suffix(".pdf"))
+    fig.savefig(path.with_suffix(".svg"))
+    fig.savefig(path.with_suffix(".eps"))
     plt.close(fig)
 
 
@@ -197,13 +213,13 @@ def main(argv: list[str] | None = None) -> None:
         args.output / "ablation_train_perplexity.png",
         rows,
         column=0,
-        title="Training perplexity",
+        ylabel="Training perplexity",
     )
     plot_perplexity(
         args.output / "ablation_holdout_perplexity.png",
         rows,
         column=1,
-        title="Hold-out perplexity",
+        ylabel="Hold-out perplexity",
     )
 
 

@@ -129,7 +129,7 @@ def main(_):
     checkpoint_path = (checkpoint_dir / (checkpoint_name_prefix + "-model")).absolute()
     checkpointer = ocp.StandardCheckpointer()
     _, state = nnx.split(model)
-    checkpointer.save(str(checkpoint_path), state)
+    checkpointer.save(str(checkpoint_path), jax.device_get(state))
     checkpointer.wait_until_finished()
     logging.info(f"Saved checkpoint to {checkpoint_path}")
 

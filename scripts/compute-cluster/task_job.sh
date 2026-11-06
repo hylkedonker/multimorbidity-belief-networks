@@ -102,5 +102,5 @@ apptainer exec \
 	--nv \
 	"${apptainer_env[@]}" \
 	"${sif}" \
-	sh -c "ulimit -n 4096 && python3 /app/src/cluster/12_task.py --dataset=/data --seed='${seed}' --workdir=/out" \
+	sh -c "ulimit -n 4096 && python3 /app/analysis/12_task.py --dataset=/data --seed='${seed}' --workdir=/out" \
 	2>&1 | tee "${log_dir}/run.log"

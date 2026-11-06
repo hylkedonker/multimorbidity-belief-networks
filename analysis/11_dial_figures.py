@@ -321,7 +321,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--output",
-        default=Path(__file__).parent.parent.parent / "artifacts" / "11_dial_figures",
+        default=Path(__file__).parent.parent / "artifacts" / "11_dial_figures",
         type=Path,
         help="Output directory for dial_marginal_grid.{png,pdf,svg,eps}.",
     )

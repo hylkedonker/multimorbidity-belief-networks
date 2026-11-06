@@ -7,7 +7,7 @@ import jax.numpy as jnp
 from jaxtyping import Array, PyTree, Shaped
 from statkit.dataset import split_multinomial_dataset
 
-from defaults import default_initializer
+from omninomial_belief_net.defaults import default_initializer
 
 
 def tree_len(pytree, verify: bool = True) -> int:
@@ -65,25 +65,13 @@ def default_init_pytree(key, template: PyTree, dtype=float) -> PyTree:
     )
 
 
-def sample_dirichlet_pytree(key, alpha: PyTree, S_posterior_samples: int) -> PyTree:
-    """Draw independent Dirichlet samples for each leaf.
-
-    Args:
-        key: JAX PRNG key.
-        alpha: Concentration parameters. Each leaf is a batch of Dirichlets,
-            with the simplex on the last axis.
-        S_posterior_samples: Number of draws, inserted as a new leading axis.
-
-    Returns:
-        A pytree matching `alpha`, with one extra leading axis of size
-        `S_posterior_samples`.
-    """
-    leaves, treedef = tree.flatten(alpha)
-    key_tree = tree.unflatten(treedef, random.split(key, len(leaves)))
+def sample_dirichlet_tree(key, concentration: PyTree, shape=None) -> PyTree:
+    """Sample from a Dirichlet distribution for each leaf in a PyTree."""
+    concentration_flat, treedef = tree.flatten(concentration)
+    keys = random.split(key, num=len(concentration_flat))
+    keys_tree = tree.unflatten(treedef, keys)
     return tree.map(
-        lambda k, b: random.dirichlet(k, b, shape=(S_posterior_samples, len(b))),
-        key_tree,
-        alpha,
+        lambda k, c: random.dirichlet(k, c, shape), keys_tree, concentration
     )
 
 

@@ -89,5 +89,5 @@ apptainer exec \
 	--nv \
 	--env JAX_ENABLE_X64=True \
 	"${sif}" \
-	sh -c "ulimit -n 4096 && python3 '/app/src/cluster/${script}' --dataset=/data --config.M_SAMPLES='${size}'" \
+	sh -c "ulimit -n 4096 && python3 '/app/analysis/${script}' --dataset=/data --config.M_SAMPLES='${size}'" \
 	2>&1 | tee "${run_dir}/run.log"

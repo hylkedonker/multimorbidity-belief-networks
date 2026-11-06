@@ -25,8 +25,8 @@ from flax import nnx
 import jax.numpy as jnp
 from ml_collections import config_flags
 
-from metrics import predictive_perplexity
-from trainer import (
+from omninomial_belief_net.metrics import predictive_perplexity
+from omninomial_belief_net.trainer import (
     build_flat_unamortized,
     literature_eta,
     load_train_holdout_subset,
@@ -38,7 +38,7 @@ from trainer import (
 FLAGS = flags.FLAGS
 flags.DEFINE_string(
     "dataset",
-    str(Path(__file__).parent.parent.parent / "artifacts" / "01_classify"),
+    str(Path(__file__).parent.parent / "artifacts" / "01_classify"),
     "Path to the dataset directory.",
 )
 config_flags.DEFINE_config_file(

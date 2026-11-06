@@ -106,5 +106,5 @@ apptainer exec \
 	--nv \
 	--env JAX_ENABLE_X64=True \
 	"${sif}" \
-	sh -c "ulimit -n 4096 && python3 /app/src/cluster/10_dial.py --dataset=/data --config.M_SAMPLES='${size}' --pseudo_counts='${eta}' --seed='${seed}' --output=/out/marginal.tsv" \
+	sh -c "ulimit -n 4096 && python3 /app/analysis/10_dial.py --dataset=/data --config.M_SAMPLES='${size}' --pseudo_counts='${eta}' --seed='${seed}' --output=/out/marginal.tsv" \
 	2>&1 | tee "${run_dir}/run.log"

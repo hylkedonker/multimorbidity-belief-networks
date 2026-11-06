@@ -202,3 +202,25 @@ def next_batch(step, permutation, batch_size, *args):
     if len(args) == 1:
         return tree.map(lambda x: x[selection], args[0])
     return tuple(tree.map(lambda x: x[selection], arg) for arg in args)
+
+
+def read_multinomial_parquet(path) -> pd.DataFrame:
+    """Read a multinomial Parquet dataset and restore its two-level `(channel, category)` columns.
+
+    Parquet files produced by step 01 flatten the column `MultiIndex` into
+    `"group/condition/category"` strings. This helper splits the strings and joins the
+    outer two levels back into `("group/condition", "category")`.
+
+    Args:
+        path: Path to the `.parquet` file.
+
+    Returns:
+        DataFrame with two-level `(channel, category)` columns and patient index.
+    """
+    dataframe = pd.read_parquet(path)
+    if not isinstance(dataframe.columns, pd.MultiIndex):
+        dataframe = split_column_level(dataframe, level=1)
+        dataframe = join_column_level(dataframe, level=0)
+    assert isinstance(dataframe.columns, pd.MultiIndex) and dataframe.columns.nlevels == 2
+    return dataframe
+

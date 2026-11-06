@@ -75,9 +75,24 @@ case "${devices}" in
 	*cuda* | *Cuda* | *gpu* | *Gpu*) ;;
 	*)
 		>&2 echo "Error: JAX did not see a GPU (${devices})."
+		if [ -n "${SLURM_ARRAY_JOB_ID:-}" ]; then
+			>&2 echo "Holding pending tasks of array ${SLURM_ARRAY_JOB_ID}."
+			scontrol hold "${SLURM_ARRAY_JOB_ID}"
+		fi
 		exit 1
 		;;
 esac
+
+apptainer_env=(
+	--env JAX_ENABLE_X64=True
+	--env WANDB_API_KEY="${WANDB_API_KEY}"
+	--env WANDB_DIR=/out
+	--env WANDB_TAGS="${WANDB_TAGS}"
+)
+if [ -n "${WANDB_RUN_ID:-}" ]; then
+	echo "WANDB_RUN_ID=${WANDB_RUN_ID}"
+	apptainer_env+=(--env "WANDB_RUN_ID=${WANDB_RUN_ID}")
+fi
 
 apptainer exec \
 	--bind "/local/${SLURM_JOB_ID}:/local/${SLURM_JOB_ID}" \
@@ -85,10 +100,7 @@ apptainer exec \
 	--bind "${run_dir}:/out" \
 	--contain \
 	--nv \
-	--env JAX_ENABLE_X64=True \
-	--env WANDB_API_KEY="${WANDB_API_KEY}" \
-	--env WANDB_DIR=/out \
-	--env WANDB_TAGS="${WANDB_TAGS}" \
+	"${apptainer_env[@]}" \
 	"${sif}" \
 	sh -c "ulimit -n 4096 && python3 /app/src/cluster/12_task.py --dataset=/data --seed='${seed}' --workdir=/out" \
 	2>&1 | tee "${log_dir}/run.log"

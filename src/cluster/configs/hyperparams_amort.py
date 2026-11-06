@@ -15,4 +15,5 @@ def get_config() -> ConfigDict:
     cfg = get_base_config()
     cfg.LEARNING_RATE = 0.01
     cfg.BATCH_SIZE = 256
+    cfg.NUM_EPOCHS = 400
     return cfg

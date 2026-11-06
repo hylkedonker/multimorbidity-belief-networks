@@ -94,6 +94,9 @@ def sample_category_marginals(
         14 chronic disease categories.
     """
     n_clusters = len(cluster_names)
+    # `bottom_layer` returns an `nnx.State`. `flatten_dict` only accepts a dict.
+    if isinstance(betas, nnx.State):
+        betas = betas.to_pure_dict()
     w_samples = sample_dirichlet_pytree(key, betas, n_samples)
     w_flat = tree.map(
         lambda x: x.reshape(n_samples * n_clusters, x.shape[-1]), w_samples

@@ -88,11 +88,16 @@ def sample_dirichlet_pytree(key, alpha: PyTree, S_posterior_samples: int) -> PyT
 
 
 def subset_patients(key, pytree: PyTree, m_samples: int) -> PyTree:
-    """Keep a random subset of patients along the leading axis.
+    """Keep a stratified subset of patients along the leading axis.
+
+    Stratifies patients by their total number of positive diagnoses so that
+    downsampled cohorts retain a constant base rate of positive diagnoses. When
+    `pytree` is a `(train, holdout)` pair, stratifies jointly across both splits.
 
     Args:
         key: JAX PRNG key.
-        pytree: Dataset with a shared leading (patient) axis on every leaf.
+        pytree: Dataset (or pair of split datasets) with a shared leading
+            (patient) axis on every leaf.
         m_samples: Number of patients to keep.
 
     Returns:
@@ -100,7 +105,23 @@ def subset_patients(key, pytree: PyTree, m_samples: int) -> PyTree:
     """
     n_patients = tree_len(pytree)
     assert m_samples <= n_patients, (m_samples, n_patients)
-    indices = random.permutation(key, n_patients)[:m_samples]
+    # Shuffle first so stable sorting randomizes patient order within each stratum.
+    perm = random.permutation(key, n_patients)
+    if isinstance(pytree, tuple) and len(pytree) == 2:
+        x_a, x_b = pytree
+        pos_a = sum(leaf[:, 1] for leaf in tree.leaves(x_a))[perm]
+        pos_b = sum(leaf[:, 1] for leaf in tree.leaves(x_b))[perm]
+        # Sort by total positives `pos_a + pos_b`, then split balance `|pos_a - pos_b|`, then sign.
+        order = jnp.lexsort((pos_a - pos_b, jnp.abs(pos_a - pos_b), pos_a + pos_b))
+    else:
+        pos = sum(leaf[:, 1] for leaf in tree.leaves(pytree))[perm]
+        order = jnp.argsort(pos, stable=True)
+    sorted_indices = perm[order]
+    # Sample midpoint quantiles so each stratum is represented in proportion to its size.
+    quantile_idx = jnp.floor(
+        (jnp.arange(m_samples) + 0.5) * n_patients / m_samples
+    ).astype(jnp.int32)
+    indices = sorted_indices[quantile_idx]
     return tree.map(lambda x: x[indices], pytree)
 
 

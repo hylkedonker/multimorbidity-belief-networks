@@ -237,8 +237,9 @@ class BottomWeightLayer(nnx.Module):
             eta_tree = tree.map(jnp.asarray, η)
         self.η = nnx.Variable(nnx.State(eta_tree))
 
-        # q[w(f,k)] = Dirichlet[β(f,k)], overdispersed wrt the prior.
-        scale = 0.5
+        # q[w(f,k)] = Dirichlet[β(f,k)], initialized near the prior with
+        # broken symmetry while avoiding softmax boundary saturation.
+        scale = 5.0
         a_gamma = jnp.full((n_components, 1), scale)
         self.gamma = nnx.Param(rngs.params.loggamma(a_gamma))
 
@@ -246,7 +247,7 @@ class BottomWeightLayer(nnx.Module):
         keys = random.split(rngs.params(), num=len(vals))
         key_tree = tree.unflatten(treedef, keys)
         xi = tree.map(
-            lambda k, e: random.loggamma(k, scale * e),
+            lambda k, e: jnp.log(e) + random.loggamma(k, jnp.full_like(e, scale)),
             key_tree,
             self.η.get_value(),
         )

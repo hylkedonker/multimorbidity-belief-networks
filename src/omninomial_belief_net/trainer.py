@@ -249,6 +249,8 @@ def sample_posterior(key, model, x_train_a, S_posterior_samples: int):
     *_, ln_alpha = model._amortize(x_train_a)
     alpha = jnp.exp(ln_alpha)
     _, betas = model.bottom_layer()
+    if isinstance(betas, nnx.State):
+        betas = betas.to_pure_dict()
 
     key_h, key_w = random.split(key)
     h_samples = random.dirichlet(

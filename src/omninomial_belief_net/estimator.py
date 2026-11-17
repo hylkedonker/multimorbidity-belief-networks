@@ -1,13 +1,15 @@
 """Scikit-learn style estimator for the amortized omninomial belief network."""
 
+from __future__ import annotations
+
 from pathlib import Path
 import pickle
 
 from absl import logging
 from einops import rearrange
 from flax import nnx
-import jax
 from jax import random, tree
+import jax
 import jax.numpy as jnp
 from ml_collections import ConfigDict
 import numpy as np
@@ -19,14 +21,9 @@ from sklearn.utils.validation import check_is_fitted
 import wandb
 
 from omninomial_belief_net.amortized_omninomial import AmortizedOmninomialBelief
-from omninomial_belief_net.metrics import (
-    perplexity,
-    predictive_log_likelihood,
-)
 from omninomial_belief_net.trainer import (
     assert_finite,
     eval_step,
-    sample_posterior,
     train_step,
 )
 from omninomial_belief_net.tree_utils import sample_dirichlet_tree
@@ -37,10 +34,9 @@ from omninomial_belief_net.utils import (
 )
 
 
-def _resolve_prng_key(random_state: int | jax.Array | None, fallback_seed: int) -> jax.Array:
-    """Convert an integer seed, JAX key, or `None` into a JAX PRNG key."""
-    if random_state is None:
-        return random.key(fallback_seed)
+def _resolve_prng_key(random_state: int | jax.Array) -> jax.Array:
+    """Convert an integer seed or JAX key into a JAX PRNG key."""
+    assert random_state is not None, "random_state must be provided."
     if isinstance(random_state, (int, np.integer)):
         return random.key(int(random_state))
     return random_state
@@ -68,12 +64,11 @@ class OmninomialBeliefNetwork(TransformerMixin, BaseEstimator):
         n_components: int = 6,
         *,
         amortize_layers: tuple[int, ...] = (64, 64),
-        prior: pd.DataFrame | float | tuple[float, ...] = 1.0,
+        weights_concentration: pd.DataFrame | float | tuple[float, ...] = 1.0,
         gamma_0: float | None = None,
         e_0: float | None = None,
         f_0: float = 1.0,
         n_particles: int = 32,
-        n_posterior_samples: int = 32,
         learning_rate: float = 0.01,
         batch_size: int = 256,
         num_epochs: int = 400,
@@ -84,17 +79,17 @@ class OmninomialBeliefNetwork(TransformerMixin, BaseEstimator):
         Args:
             n_components: Number of latent clusters $K$.
             amortize_layers: Hidden layer widths of the amortizing inference MLP.
-            prior: Emission Dirichlet prior $\boldsymbol{\eta}_1$, either as a
-                `pd.DataFrame` of shape `(n_components, n_features)` with a two-level
-                `(channel, category)` column `MultiIndex`, or a scalar/tuple.
+            weights_concentration: Dirichlet concentration hyperparameter
+                $\boldsymbol{\eta}_1$ for emission weights $\boldsymbol{w}_{kf}$, either
+                as a `pd.DataFrame` of shape `(n_components, n_features)` with a
+                two-level `(channel, category)` column `MultiIndex`, or a positive
+                `float` or `tuple` of `float`s.
             gamma_0: Per-patient pseudo-counts for $\boldsymbol{r} \sim \operatorname{Dir}(\gamma_0 / K)$.
                 Defaults to `float(n_components)`.
             e_0: Per-patient shape parameter for $c \sim \operatorname{Gamma}(e_0, f_0)$.
                 Defaults to `float(n_components)`.
             f_0: Per-patient rate parameter for $c \sim \operatorname{Gamma}(e_0, f_0)$.
             n_particles: Number of Monte Carlo particles for the `CapLayer` KL estimate.
-            n_posterior_samples: Number of Monte Carlo draws $S$ used in
-                `predict_log_proba`, `predict_proba`, and `perplexity`.
             learning_rate: Learning rate for mini-batch Adam.
             batch_size: Mini-batch size for Adam optimization.
             num_epochs: Number of full passes over the training dataset.
@@ -102,12 +97,11 @@ class OmninomialBeliefNetwork(TransformerMixin, BaseEstimator):
         """
         self.n_components = n_components
         self.amortize_layers = amortize_layers
-        self.prior = prior
+        self.weights_concentration = weights_concentration
         self.gamma_0 = gamma_0
         self.e_0 = e_0
         self.f_0 = f_0
         self.n_particles = n_particles
-        self.n_posterior_samples = n_posterior_samples
         self.learning_rate = learning_rate
         self.batch_size = batch_size
         self.num_epochs = num_epochs
@@ -118,14 +112,15 @@ class OmninomialBeliefNetwork(TransformerMixin, BaseEstimator):
         cls,
         config: ConfigDict,
         *,
-        prior: pd.DataFrame | float | tuple[float, ...] | None = None,
+        weights_concentration: pd.DataFrame | float | tuple[float, ...] | None = None,
         random_state: int | None = None,
-    ) -> "OmninomialBeliefNetwork":
+    ) -> OmninomialBeliefNetwork:
         """Construct an `OmninomialBeliefNetwork` from an `ml_collections.ConfigDict`.
 
         Args:
             config: Training configuration dictionary.
-            prior: Optional emission prior DataFrame or scalar/tuple overriding `config.ETA_1`.
+            weights_concentration: Optional emission Dirichlet concentration
+                DataFrame or `float`/`tuple` overriding `config.ETA_1`.
             random_state: Optional seed overriding `config.SEED`.
 
         Returns:
@@ -136,12 +131,15 @@ class OmninomialBeliefNetwork(TransformerMixin, BaseEstimator):
         return cls(
             n_components=hidden_layers[-1],
             amortize_layers=tuple(config.AMORTIZE_NETWORK),
-            prior=config.ETA_1 if prior is None else prior,
+            weights_concentration=(
+                config.ETA_1
+                if weights_concentration is None
+                else weights_concentration
+            ),
             gamma_0=float(config.GAMMA_0),
             e_0=float(config.E_0),
             f_0=float(config.F_0),
             n_particles=int(config.N_PARTICLES),
-            n_posterior_samples=int(config.get("S_POSTERIOR_SAMPLES", 32)),
             learning_rate=float(config.LEARNING_RATE),
             batch_size=int(config.BATCH_SIZE),
             num_epochs=int(config.NUM_EPOCHS),
@@ -158,30 +156,46 @@ class OmninomialBeliefNetwork(TransformerMixin, BaseEstimator):
             f"{name} must have a two-level (channel, category) column MultiIndex."
         )
 
-    def _prepare_prior(self, columns: pd.MultiIndex, schema: dict):
-        """Validate `self.prior` against `columns` and return `(eta, cluster_names)`."""
-        if isinstance(self.prior, pd.DataFrame):
-            self._assert_two_level_columns(self.prior, "prior")
-            assert len(self.prior) == self.n_components, (
-                f"Prior DataFrame has {len(self.prior)} rows (clusters), "
+    def _prepare_weights_concentration(self, columns: pd.MultiIndex, schema: dict):
+        """Validate `self.weights_concentration` against `columns` and return `(eta, cluster_names)`."""
+        if isinstance(self.weights_concentration, pd.DataFrame):
+            self._assert_two_level_columns(
+                self.weights_concentration, "weights_concentration"
+            )
+            assert len(self.weights_concentration) == self.n_components, (
+                f"weights_concentration DataFrame has {len(self.weights_concentration)} rows (clusters), "
                 f"expected n_components={self.n_components}."
             )
-            assert columns.equals(self.prior.columns), (
-                "X.columns and prior.columns must have identical (channel, category) MultiIndex entries."
+            assert len(columns) == len(self.weights_concentration.columns) and set(
+                columns
+            ) == set(self.weights_concentration.columns), (
+                "X.columns and weights_concentration.columns must have matching (channel, category) MultiIndex entries."
             )
-            eta_dict, schema_prior = dataframe_to_pytree(self.prior)
+            weights_conc_df = self.weights_concentration[columns]
+            assert np.all(weights_conc_df.to_numpy() > 0), (
+                "weights_concentration entries must be strictly positive."
+            )
+            eta_dict, schema_prior = dataframe_to_pytree(weights_conc_df)
             assert tree.all(
                 tree.map(lambda a, b: jnp.all(a == b), schema, schema_prior)
-            ), "Prior schema does not match training data schema."
-            return nnx.State(eta_dict), pd.Index(self.prior.index, name="topic")
+            ), "weights_concentration schema does not match training data schema."
+            return nnx.State(eta_dict), pd.Index(weights_conc_df.index, name="topic")
 
-        assert isinstance(self.prior, (int, float, tuple)), (
-            f"Unsupported prior type: {type(self.prior)}."
+        assert isinstance(self.weights_concentration, (float, tuple)), (
+            f"Unsupported weights_concentration type: {type(self.weights_concentration)}."
         )
+        if isinstance(self.weights_concentration, tuple):
+            assert self.weights_concentration and all(
+                isinstance(v, float) and v > 0 for v in self.weights_concentration
+            ), "weights_concentration tuple entries must be positive floats."
+        else:
+            assert self.weights_concentration > 0, (
+                "weights_concentration must be strictly positive."
+            )
         cluster_names = pd.Index(
             [f"$C_{k}$" for k in range(1, self.n_components + 1)], name="topic"
         )
-        return self.prior, cluster_names
+        return self.weights_concentration, cluster_names
 
     def _dataframe_to_state(self, X: pd.DataFrame) -> nnx.State:
         """Validate `X` against fitted features and convert to an `nnx.State` PyTree."""
@@ -198,9 +212,11 @@ class OmninomialBeliefNetwork(TransformerMixin, BaseEstimator):
         if isinstance(betas, nnx.State):
             betas = betas.to_pure_dict()
         weights_avg = tree.map(
-            lambda b: np.asarray(b / jnp.sum(b, axis=-1, keepdims=True)), betas
+            lambda b: b / jnp.sum(b, axis=-1, keepdims=True), betas
         )
-        df_components = pytree_to_dataframe(weights_avg, self.schema_)
+        df_components = pytree_to_dataframe(weights_avg, self.schema_)[
+            self.feature_names_in_
+        ]
         df_components.index = self.cluster_names_
         return df_components
 
@@ -211,7 +227,7 @@ class OmninomialBeliefNetwork(TransformerMixin, BaseEstimator):
         *,
         eval_set: pd.DataFrame | None = None,
         log_wandb: bool = False,
-    ) -> "OmninomialBeliefNetwork":
+    ) -> OmninomialBeliefNetwork:
         """Fit the amortized belief network on patient count DataFrame `X`.
 
         Args:
@@ -231,7 +247,7 @@ class OmninomialBeliefNetwork(TransformerMixin, BaseEstimator):
             tree.map(lambda s: len(s) > 1, schema)
         ), "Some columns have only one category."
 
-        eta, cluster_names = self._prepare_prior(X.columns, schema)
+        eta, cluster_names = self._prepare_weights_concentration(X.columns, schema)
         x_train = nnx.State(x_train_dict)
         m_train = len(X)
         assert m_train > 0
@@ -259,7 +275,7 @@ class OmninomialBeliefNetwork(TransformerMixin, BaseEstimator):
             hidden_layers=(self.n_components,),
             amortize_layers=tuple(self.amortize_layers),
             dataset_size=m_train,
-            rngs=nnx.Rngs(rngs.params()),
+            rngs=rngs,
             x_template=x_train,
             γ_0=self.gamma_0_scaled_,
             η_1=eta,
@@ -325,7 +341,7 @@ class OmninomialBeliefNetwork(TransformerMixin, BaseEstimator):
         """
         check_is_fitted(self, "model_")
         x_data = self._dataframe_to_state(X)
-        h_avg = np.asarray(self.model_.transform(x_data))
+        h_avg = self.model_.transform(x_data)
         return pd.DataFrame(h_avg, index=X.index, columns=self.cluster_names_)
 
     def predict(self, X: pd.DataFrame) -> pd.Series:
@@ -339,123 +355,24 @@ class OmninomialBeliefNetwork(TransformerMixin, BaseEstimator):
         """
         return self.transform(X).idxmax(axis="columns").rename("cluster")
 
-    def predict_log_proba(
-        self,
-        X: pd.DataFrame,
-        *,
-        random_state: int | jax.Array | None = None,
-    ) -> pd.Series:
-        r"""Compute per-patient posterior predictive log-probabilities via $\operatorname{logsumexp}$.
-
-        Multiplies all multinomial channels within each posterior draw before taking the
-        Monte Carlo average:
-        $$
-        \ln p(\boldsymbol{x}_i) = \operatorname{logsumexp}_{s=1}^S \left(
-            \sum_{f=1}^F \sum_{j=1}^{J_f} x_{ifj} \ln \sum_{k=1}^K h_{ik}^{(s)} w_{kfj}^{(s)}
-        \right) - \ln S.
-        $$
-
-        Args:
-            X: Patient count DataFrame of shape `(m_samples, n_features)`.
-            random_state: Optional PRNG seed or key for posterior sampling.
-
-        Returns:
-            Series of log-probabilities $\ln p(\boldsymbol{x}_i)$ indexed by `X.index`.
-        """
-        check_is_fitted(self, "model_")
-        x_data = self._dataframe_to_state(X)
-        key = _resolve_prng_key(random_state, self.random_state)
-        h_samples, w_samples = sample_posterior(
-            key, self.model_, x_data, self.n_posterior_samples
-        )
-        log_probs = predictive_log_likelihood(x_data, h_samples, w_samples)
-        return pd.Series(np.asarray(log_probs), index=X.index, name="log_proba")
-
-    def predict_proba(
-        self,
-        X: pd.DataFrame,
-        *,
-        random_state: int | jax.Array | None = None,
-    ) -> pd.Series:
-        r"""Compute per-patient posterior predictive probabilities $p(\boldsymbol{x}_i)$.
-
-        Args:
-            X: Patient count DataFrame of shape `(m_samples, n_features)`.
-            random_state: Optional PRNG seed or key for posterior sampling.
-
-        Returns:
-            Series of probabilities $p(\boldsymbol{x}_i) = \exp(\ln p(\boldsymbol{x}_i))$
-            indexed by `X.index`.
-        """
-        return np.exp(
-            self.predict_log_proba(X, random_state=random_state)
-        ).rename("proba")
-
-    def perplexity(
-        self,
-        X: pd.DataFrame,
-        *,
-        random_state: int | jax.Array | None = None,
-    ) -> float:
-        r"""Compute posterior predictive perplexity over `X`.
-
-        $$
-        \mathcal{L}(X) = \exp\left(
-            -\frac{\sum_{i=1}^m \ln p(\boldsymbol{x}_i)}{\sum_{i,f,j} x_{ifj}}
-        \right)
-        $$
-
-        Args:
-            X: Patient count DataFrame of shape `(m_samples, n_features)`.
-            random_state: Optional PRNG seed or key for posterior sampling.
-
-        Returns:
-            Dataset perplexity (ranging from $1$ to $\infty$).
-        """
-        proba = self.predict_proba(X, random_state=random_state)
-        return float(perplexity(X, proba))
-
-    def score(
-        self,
-        X: pd.DataFrame,
-        y: None = None,
-        *,
-        random_state: int | jax.Array | None = None,
-    ) -> float:
-        """Compute the per-patient Evidence Lower Bound (ELBO) on `X`.
-
-        Args:
-            X: Patient count DataFrame of shape `(m_samples, n_features)`.
-            y: Ignored; present for `scikit-learn` API compatibility.
-            random_state: Optional PRNG seed or key for the `CapLayer` Monte Carlo estimate.
-
-        Returns:
-            Per-patient ELBO (higher is better).
-        """
-        del y
-        check_is_fitted(self, "model_")
-        x_data = self._dataframe_to_state(X)
-        key = _resolve_prng_key(random_state, self.random_state)
-        return float(self.model_(x_data, rngs=nnx.Rngs(key)))
-
     def sample_profiles(
         self,
         n_samples: int = 4_096,
         *,
-        random_state: int | jax.Array | None = None,
+        random_state: int | jax.Array,
     ) -> pd.DataFrame:
         r"""Sample cluster emission profiles $\boldsymbol{w}^{(s)} \sim q(\boldsymbol{w})$ from the posterior.
 
         Args:
             n_samples: Number of Dirichlet posterior draws per cluster.
-            random_state: Optional PRNG seed or key for sampling.
+            random_state: PRNG seed or JAX key for sampling.
 
         Returns:
             DataFrame of posterior draws with `MultiIndex` `("draw", "topic")` and
             columns matching `self.feature_names_in_`.
         """
         check_is_fitted(self, "model_")
-        key = _resolve_prng_key(random_state, self.random_state)
+        key = _resolve_prng_key(random_state)
         _, betas = self.model_.bottom_layer()
         if isinstance(betas, nnx.State):
             betas = betas.to_pure_dict()
@@ -466,7 +383,9 @@ class OmninomialBeliefNetwork(TransformerMixin, BaseEstimator):
         weight_flat = tree.map(
             lambda x: rearrange(x, "s k j -> (s k) j"), weight_tree
         )
-        weight_df = pytree_to_dataframe(weight_flat, self.schema_)
+        weight_df = pytree_to_dataframe(weight_flat, self.schema_)[
+            self.feature_names_in_
+        ]
         weight_df.index = pd.MultiIndex.from_product(
             [range(1, 1 + n_samples), self.cluster_names_], names=["draw", "topic"]
         )
@@ -506,7 +425,7 @@ class OmninomialBeliefNetwork(TransformerMixin, BaseEstimator):
         return checkpoint_dir
 
     @classmethod
-    def load(cls, path: str | Path) -> "OmninomialBeliefNetwork":
+    def load(cls, path: str | Path) -> OmninomialBeliefNetwork:
         """Restore a fitted `OmninomialBeliefNetwork` from `path`.
 
         Args:
@@ -519,7 +438,12 @@ class OmninomialBeliefNetwork(TransformerMixin, BaseEstimator):
         with open(checkpoint_dir / "metadata.pkl", "rb") as f:
             metadata = pickle.load(f)
 
-        estimator = cls(**metadata["init_params"])
+        init_params = dict(metadata["init_params"])
+        if "prior" in init_params:
+            assert "weights_concentration" not in init_params
+            init_params["weights_concentration"] = init_params.pop("prior")
+        init_params.pop("n_posterior_samples", None)
+        estimator = cls(**init_params)
         estimator.feature_names_in_ = metadata["feature_names_in_"]
         estimator.n_features_in_ = metadata["n_features_in_"]
         estimator.n_samples_in_ = metadata["n_samples_in_"]
@@ -534,14 +458,16 @@ class OmninomialBeliefNetwork(TransformerMixin, BaseEstimator):
         )
         x_dummy_dict, schema = dataframe_to_pytree(dummy_df)
         estimator.schema_ = schema
-        eta, _ = estimator._prepare_prior(estimator.feature_names_in_, schema)
+        eta, _ = estimator._prepare_weights_concentration(
+            estimator.feature_names_in_, schema
+        )
 
         rngs = nnx.Rngs(estimator.random_state)
         model_template = AmortizedOmninomialBelief(
             hidden_layers=(estimator.n_components,),
             amortize_layers=tuple(estimator.amortize_layers),
             dataset_size=estimator.n_samples_in_,
-            rngs=nnx.Rngs(rngs.params()),
+            rngs=rngs,
             x_template=nnx.State(x_dummy_dict),
             γ_0=estimator.gamma_0_scaled_,
             η_1=eta,

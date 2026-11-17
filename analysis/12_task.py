@@ -56,7 +56,7 @@ def main(_):
     df_dev = read_multinomial_parquet(dataset_dir / "dev.parquet")
     n_extra_clusters = cfg.NETWORK_SIZE[-1] - 6
     assert n_extra_clusters >= 0
-    prior = get_cluster_prior(n_extra_clusters=n_extra_clusters)
+    weights_concentration = get_cluster_prior(n_extra_clusters=n_extra_clusters)
 
     m_train = len(df_train)
     wandb_config = {
@@ -75,7 +75,7 @@ def main(_):
     )
 
     model = OmninomialBeliefNetwork.from_config(
-        cfg, prior=prior, random_state=FLAGS.seed
+        cfg, weights_concentration=weights_concentration, random_state=FLAGS.seed
     )
     model.fit(df_train, eval_set=df_dev, log_wandb=True)
 

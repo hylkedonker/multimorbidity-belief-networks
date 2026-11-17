@@ -44,6 +44,18 @@ fi
 sif="$(readlink --canonicalize "${sif}")"
 mkdir --parents "${out_dir}"
 
+if [ -n "${CACHE_ROOT:-}" ]; then
+	cache_root="${CACHE_ROOT}"
+elif [ -d "$(dirname "${PROJECT_ROOT}")/cache" ]; then
+	cache_root="$(dirname "${PROJECT_ROOT}")/cache"
+else
+	cache_root="${PROJECT_ROOT}/apptainer"
+fi
+export APPTAINER_CACHEDIR="${APPTAINER_CACHEDIR:-${cache_root}/apptainer}"
+export APPTAINER_TMPDIR="${APPTAINER_TMPDIR:-${cache_root}/tmp}"
+export TMPDIR="${TMPDIR:-${APPTAINER_TMPDIR}}"
+mkdir --parents "${APPTAINER_CACHEDIR}" "${APPTAINER_TMPDIR}"
+
 run_args=()
 for run_dir in "$@"; do
 	if [ ! -e "${run_dir}" ]; then

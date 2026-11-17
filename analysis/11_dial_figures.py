@@ -1,9 +1,9 @@
-"""Draw the 4x4 prior-dial marginal sparkbar matrix figure.
+"""Draw the 3x4 prior-dial marginal sparkbar matrix figure.
 
-Reads `marginal.tsv` files from the 4x4 grid of cohort sizes
+Reads `marginal.tsv` files from the 3x4 grid of cohort sizes
 `m ∈ {16, 128, 2048, 32146}` and prior pseudo-counts
-`η_0 ∈ {0.125, 2, 256, 32768}`, pools posterior draws across the `n_best`
-highest training-set ELBO runs in each cell, and renders a compact 4x4
+`η_0 ∈ {2, 256, 32768}`, pools posterior draws across the `n_best`
+highest training-set ELBO runs in each cell, and renders a compact 3x4
 small-multiple sparkbar matrix (`dial_marginal_grid.{pdf,svg,eps,png}`).
 
 Example:
@@ -20,9 +20,11 @@ import pandas as pd
 
 
 DIAL_SIZES = (16, 128, 2048, 32146)
-# Plotted top-to-bottom from strongest prior (32,768) to weakest prior (0.125)
-# so the vertical axis increases upward like a standard Cartesian plot.
-DIAL_PSEUDO_COUNTS = (32768.0, 256.0, 2.0, 0.125)
+# Plotted top-to-bottom from strongest prior (32,768) to weakly informative (2)
+# so the vertical axis increases upward like a standard Cartesian plot. Smaller
+# pseudo-counts (e.g. η_0 < 2) push individual-disease concentrations far below 1
+# into boundary-concentrated U-shaped Beta priors.
+DIAL_PSEUDO_COUNTS = (32768.0, 256.0, 2.0)
 
 CLUSTERS = (
     ("Minimal chronic diseases", "Min."),
@@ -76,7 +78,7 @@ def collect_dial_runs(run_dirs: list[Path]) -> pd.DataFrame:
 
 
 def require_dial_grid(df: pd.DataFrame) -> None:
-    """Verify that all 16 `(m, η_0)` cells are present in `df`.
+    """Verify that all 12 `(m, η_0)` cells are present in `df`.
 
     Args:
         df: Combined marginal DataFrame.
@@ -137,7 +139,7 @@ def pool_best_runs(df: pd.DataFrame, n_best: int = 10) -> pd.DataFrame:
 
 
 def plot_sparkbar_matrix(df: pd.DataFrame, output_path: Path) -> None:
-    r"""Render the 4x4 sparkbar matrix of 6-cluster marginal disease profiles.
+    r"""Render the 3x4 sparkbar matrix of 6-cluster marginal disease profiles.
 
     Sized at `figsize=(6.8, 5.8)` so that when included at `\linewidth` (`6.0` in
     in PMLR format), typography renders at `8`–`10` pt to match the manuscript.
@@ -153,7 +155,7 @@ def plot_sparkbar_matrix(df: pd.DataFrame, output_path: Path) -> None:
     n_cats = len(CATEGORIES)
     y_pos = np.arange(n_cats)
 
-    fig = plt.figure(figsize=(6.8, 7.5))
+    fig = plt.figure(figsize=(6.8, 5.8))
     outer = gridspec.GridSpec(
         n_rows,
         n_cols,
@@ -162,8 +164,8 @@ def plot_sparkbar_matrix(df: pd.DataFrame, output_path: Path) -> None:
         hspace=0.09,
         left=0.21,
         right=0.99,
-        top=0.92,
-        bottom=0.07,
+        top=0.90,
+        bottom=0.09,
     )
 
     for r, eta_0 in enumerate(DIAL_PSEUDO_COUNTS):
@@ -179,8 +181,6 @@ def plot_sparkbar_matrix(df: pd.DataFrame, output_path: Path) -> None:
                 wspace=0.05,
             )
 
-            is_diagonal = (n_rows - 1 - r) == c
-
             for k, (cluster_full, cluster_short) in enumerate(CLUSTERS):
                 ax = fig.add_subplot(inner[0, k])
                 sub = (
@@ -192,9 +192,6 @@ def plot_sparkbar_matrix(df: pd.DataFrame, output_path: Path) -> None:
                 lowers = np.clip(means - sub["lower"].to_numpy(), 0.0, 1.0)
                 uppers = np.clip(sub["upper"].to_numpy() - means, 0.0, 1.0)
                 colours = [GROUP_COLOURS[cat] for cat in CATEGORIES]
-
-                if is_diagonal:
-                    ax.set_facecolor("#f7f9fc")
 
                 ax.axvline(0.5, color="0.88", linewidth=0.45, linestyle="--", zorder=0)
                 ax.barh(
@@ -335,9 +332,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Pool the best dial runs and draw the 4x4 sparkbar matrix."""
+    """Pool the best dial runs and draw the 3x4 sparkbar matrix."""
     args = parse_args(argv)
     df = collect_dial_runs(args.runs)
+    df = df[
+        df["pseudo_counts"].astype(float).apply(
+            lambda x: any(np.isclose(x, eta) for eta in DIAL_PSEUDO_COUNTS)
+        )
+    ]
     pooled = pool_best_runs(df, n_best=args.n_best)
     require_dial_grid(pooled)
     args.output.mkdir(parents=True, exist_ok=True)

@@ -48,11 +48,18 @@ if [ -z "${commit_short_sha}" ] || [ "${commit_short_sha}" = "${tag}" ]; then
 fi
 
 apptainer_dir="${PROJECT_ROOT}/apptainer/images"
-export APPTAINER_CACHEDIR="${PROJECT_ROOT}/apptainer/cache"
+if [ -n "${CACHE_ROOT:-}" ]; then
+	cache_root="${CACHE_ROOT}"
+elif [ -d "$(dirname "${PROJECT_ROOT}")/cache" ]; then
+	cache_root="$(dirname "${PROJECT_ROOT}")/cache"
+else
+	cache_root="${PROJECT_ROOT}/apptainer"
+fi
+export APPTAINER_CACHEDIR="${APPTAINER_CACHEDIR:-${cache_root}/apptainer}"
 if [ -n "${TMPDIR:-}" ] && [ -d "${TMPDIR}" ]; then
 	export APPTAINER_TMPDIR="${TMPDIR}"
 else
-	export APPTAINER_TMPDIR="${PROJECT_ROOT}/apptainer/tmp"
+	export APPTAINER_TMPDIR="${cache_root}/tmp"
 fi
 mkdir --parents "${APPTAINER_CACHEDIR}" "${APPTAINER_TMPDIR}" "${apptainer_dir}" "${PROJECT_ROOT}/logs"
 

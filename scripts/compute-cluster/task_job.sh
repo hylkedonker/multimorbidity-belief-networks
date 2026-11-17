@@ -69,6 +69,19 @@ fi
 sif="$(readlink --canonicalize "${sif}")"
 mkdir --parents "${run_dir}" "${log_dir}"
 
+if [ -n "${CACHE_ROOT:-}" ]; then
+	cache_root="${CACHE_ROOT}"
+elif [ -d "$(dirname "${PROJECT_ROOT}")/cache" ]; then
+	cache_root="$(dirname "${PROJECT_ROOT}")/cache"
+else
+	cache_root="${PROJECT_ROOT}/apptainer"
+fi
+export APPTAINER_CACHEDIR="${APPTAINER_CACHEDIR:-${cache_root}/apptainer}"
+export APPTAINER_TMPDIR="${APPTAINER_TMPDIR:-${cache_root}/tmp}"
+export TMPDIR="${TMPDIR:-${APPTAINER_TMPDIR}}"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-${cache_root}/xdg}"
+mkdir --parents "${APPTAINER_CACHEDIR}" "${APPTAINER_TMPDIR}" "${XDG_CACHE_HOME}"
+
 devices="$(apptainer exec --nv --contain "${sif}" python3 -c 'import jax; print(jax.devices())')"
 echo "JAX_DEVICES=${devices}"
 case "${devices}" in
@@ -84,6 +97,8 @@ case "${devices}" in
 esac
 
 apptainer_env=(
+	--env HOME=/cache
+	--env XDG_CACHE_HOME=/cache
 	--env JAX_ENABLE_X64=True
 	--env WANDB_API_KEY="${WANDB_API_KEY}"
 	--env WANDB_DIR=/out
@@ -98,9 +113,10 @@ apptainer exec \
 	--bind "/local/${SLURM_JOB_ID}:/local/${SLURM_JOB_ID}" \
 	--bind "${data_dir}:/data" \
 	--bind "${run_dir}:/out" \
+	--bind "${XDG_CACHE_HOME}:/cache" \
 	--contain \
 	--nv \
 	"${apptainer_env[@]}" \
 	"${sif}" \
-	sh -c "ulimit -n 4096 && python3 /app/src/cluster/12_task.py --dataset=/data --seed='${seed}' --workdir=/out" \
+	sh -c "ulimit -n 4096 && python3 /app/analysis/12_task.py --dataset=/data --seed='${seed}' --workdir=/out" \
 	2>&1 | tee "${log_dir}/run.log"

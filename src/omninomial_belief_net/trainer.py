@@ -1,31 +1,31 @@
+from importlib import resources
 from pathlib import Path
 
 from absl import logging
 from flax import nnx
-from jax import jit, random, tree
+from jax import random, tree
 import jax.numpy as jnp
 from jaxtyping import PyTree
 from ml_collections import ConfigDict
 import numpy as np
 import optax
-from optax.losses import squared_error
 import pandas as pd
 
-from amortized_omninomial import AmortizedOmninomialBelief
-from math_utils import kl_div_dirichlet
-from metrics import tree_perplexity
-from tree_utils import (
+from omninomial_belief_net.amortized_omninomial import AmortizedOmninomialBelief
+from omninomial_belief_net.math_utils import kl_div_dirichlet
+from omninomial_belief_net.metrics import tree_perplexity
+from omninomial_belief_net.tree_utils import (
     pytree_holdout_split,
-    sample_dirichlet_pytree,
+    sample_dirichlet_tree,
     subset_patients,
     tree_len,
 )
-from utils import (
+from omninomial_belief_net.utils import (
     dataframe_to_pytree,
     join_column_level,
     next_batch,
     pytree_to_dataframe,
-    split_column_level,
+    read_multinomial_parquet,
 )
 
 
@@ -65,12 +65,34 @@ def assert_finite(model):
         raise ValueError("NaN values encountered.")
 
 
-def get_cluster_prior(n_extra_clusters: int = 0, pseudo_counts: float = 2.0):
-    ASSETS = Path(__file__).parent.parent.parent / "assets"
-    # Load and prepare prior presence probabilities from literature.
-    prior_presence = pd.read_csv(
-        ASSETS / "multimorbidity_prior_presence.tsv", sep="\t", index_col=[0, 1]
-    ).transpose()
+def get_cluster_prior(
+    n_extra_clusters: int = 0,
+    pseudo_counts: float = 2.0,
+    path: str | Path | None = None,
+) -> pd.DataFrame:
+    """Load the literature-derived cluster emission prior `η`.
+
+    Args:
+        n_extra_clusters: Number of additional uninformative clusters to append.
+        pseudo_counts: Total Dirichlet pseudo-count per Bernoulli channel.
+        path: Optional path to a prior presence TSV file. Defaults to the
+            bundled `multimorbidity_prior_presence.tsv`.
+
+    Returns:
+        DataFrame of Dirichlet prior concentrations with cluster index and
+        two-level `(condition, category)` columns.
+    """
+    if path is None:
+        resource = resources.files("omninomial_belief_net").joinpath(
+            "multimorbidity_prior_presence.tsv"
+        )
+        with resources.as_file(resource) as resource_path:
+            prior_presence = pd.read_csv(
+                resource_path, sep="\t", index_col=[0, 1]
+            ).transpose()
+    else:
+        prior_presence = pd.read_csv(path, sep="\t", index_col=[0, 1]).transpose()
+
     prior_presence = join_column_level(prior_presence, level=0)
     prior_presence = prior_presence[sorted(prior_presence.columns)]
 
@@ -123,12 +145,8 @@ def literature_eta(
 
 
 def load_dataset(data_dir: Path):
-    df_train = pd.read_parquet(data_dir / "train.parquet")
-    df_train = split_column_level(df_train, level=1)
-    df_train = join_column_level(df_train, level=0)
-    df_dev = pd.read_parquet(data_dir / "dev.parquet")
-    df_dev = split_column_level(df_dev, level=1)
-    df_dev = join_column_level(df_dev, level=0)
+    df_train = read_multinomial_parquet(data_dir / "train.parquet")
+    df_dev = read_multinomial_parquet(data_dir / "dev.parquet")
 
     X_train, schema = dataframe_to_pytree(df_train)
     X_dev, _ = dataframe_to_pytree(df_dev)
@@ -231,12 +249,16 @@ def sample_posterior(key, model, x_train_a, S_posterior_samples: int):
     *_, ln_alpha = model._amortize(x_train_a)
     alpha = jnp.exp(ln_alpha)
     _, betas = model.bottom_layer()
+    if isinstance(betas, nnx.State):
+        betas = betas.to_pure_dict()
 
     key_h, key_w = random.split(key)
     h_samples = random.dirichlet(
         key_h, alpha, shape=(S_posterior_samples, len(alpha))
     )
-    w_samples = sample_dirichlet_pytree(key_w, betas, S_posterior_samples)
+    w_samples = sample_dirichlet_tree(
+        key_w, betas, shape=(S_posterior_samples, alpha.shape[-1])
+    )
     return h_samples, w_samples
 
 
@@ -275,58 +297,6 @@ def train_model(key, model: nnx.Module, X_train, config: ConfigDict):
             info = "; ".join(f"{m}={v:0.4f}" for m, v in metrics.compute().items())
             logging.info(f"Train ({step}/{config.NUM_EPOCHS}): {info}")
             metrics.reset()
-
-
-@jit
-def mse(y_true, y_pred):
-    return squared_error(jnp.exp(y_true), jnp.exp(y_pred)).mean(axis=0).sum()
-
-
-def train_student(
-    key, student: nnx.Module, X_train, y_teacher, student_config: ConfigDict
-):
-    """Train inference network to predict labels learned by teacher."""
-    rngs = nnx.Rngs(key)
-
-    optimizer = nnx.Optimizer(
-        student, optax.adam(learning_rate=student_config.LEARNING_RATE), wrt=nnx.Param
-    )
-    metrics = nnx.metrics.Average("loss")
-
-    X_train_flat = tree.reduce_associative(
-        lambda *x: jnp.concatenate(x, axis=1), X_train
-    )
-    m_train = len(X_train_flat)
-    num_teach_epochs = student_config.NUM_EPOCHS
-    steps_per_epoch = m_train // student_config.BATCH_SIZE
-
-    for t in range(num_teach_epochs):
-        shuffled_indices = rngs.permutation(jnp.arange(m_train))
-        for i in range(steps_per_epoch):
-            x_batch, y_batch = next_batch(
-                i, shuffled_indices, student_config.BATCH_SIZE, X_train, y_teacher
-            )
-            loss = student_teacher_train_step(
-                student, optimizer, x_batch, y_batch, metrics
-            )
-            assert_finite(student)
-
-        mse_alpha = mse(y_teacher, student(X_train_flat))
-        logging.info(
-            f"Student epoch {t=}/{num_teach_epochs}: {loss=:0.4f} {mse_alpha=:0.4f}"
-        )
-
-
-@nnx.jit
-def student_teacher_train_step(
-    student: nnx.Module, optimizer, x_batch, y_true, metrics
-):
-    x_flat = tree.reduce_associative(lambda *x: jnp.concatenate(x, axis=1), x_batch)
-    loss_fn = lambda model: squared_error(y_true, model(x_flat)).mean(axis=0).sum()
-    loss, grads = nnx.value_and_grad(loss_fn)(student)
-    optimizer.update(student, grads)
-    metrics.update(loss=loss)
-    return loss
 
 
 @nnx.jit

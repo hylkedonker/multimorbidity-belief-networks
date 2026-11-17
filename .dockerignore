@@ -4,5 +4,5 @@
 artifacts
 **/__pycache__
 **/*.pyc
-src/cluster/wandb
+analysis/wandb
 *.lock

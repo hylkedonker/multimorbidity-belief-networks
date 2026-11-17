@@ -84,6 +84,19 @@ fi
 sif="$(readlink --canonicalize "${sif}")"
 mkdir --parents "${run_dir}"
 
+if [ -n "${CACHE_ROOT:-}" ]; then
+	cache_root="${CACHE_ROOT}"
+elif [ -d "$(dirname "${PROJECT_ROOT}")/cache" ]; then
+	cache_root="$(dirname "${PROJECT_ROOT}")/cache"
+else
+	cache_root="${PROJECT_ROOT}/apptainer"
+fi
+export APPTAINER_CACHEDIR="${APPTAINER_CACHEDIR:-${cache_root}/apptainer}"
+export APPTAINER_TMPDIR="${APPTAINER_TMPDIR:-${cache_root}/tmp}"
+export TMPDIR="${TMPDIR:-${APPTAINER_TMPDIR}}"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-${cache_root}/xdg}"
+mkdir --parents "${APPTAINER_CACHEDIR}" "${APPTAINER_TMPDIR}" "${XDG_CACHE_HOME}"
+
 devices="$(apptainer exec --nv --contain "${sif}" python3 -c 'import jax; print(jax.devices())')"
 echo "JAX_DEVICES=${devices}"
 case "${devices}" in
@@ -102,9 +115,12 @@ apptainer exec \
 	--bind "/local/${SLURM_JOB_ID}:/local/${SLURM_JOB_ID}" \
 	--bind "${data_dir}:/data" \
 	--bind "${run_dir}:/out" \
+	--bind "${XDG_CACHE_HOME}:/cache" \
 	--contain \
 	--nv \
+	--env HOME=/cache \
+	--env XDG_CACHE_HOME=/cache \
 	--env JAX_ENABLE_X64=True \
 	"${sif}" \
-	sh -c "ulimit -n 4096 && python3 /app/src/cluster/10_dial.py --dataset=/data --config.M_SAMPLES='${size}' --pseudo_counts='${eta}' --seed='${seed}' --output=/out/marginal.tsv" \
+	sh -c "ulimit -n 4096 && python3 /app/analysis/10_dial.py --dataset=/data --config.M_SAMPLES='${size}' --pseudo_counts='${eta}' --seed='${seed}' --output=/out/marginal.tsv" \
 	2>&1 | tee "${run_dir}/run.log"

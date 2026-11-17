@@ -194,7 +194,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--output",
-        default=Path(__file__).parent.parent.parent / "artifacts" / "09_figures",
+        default=Path(__file__).parent.parent / "artifacts" / "09_figures",
         type=Path,
         help="Artifact directory for 09_figures.",
     )

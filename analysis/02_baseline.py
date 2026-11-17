@@ -28,15 +28,15 @@ from jax import random, tree
 import jax.numpy as jnp
 from ml_collections import config_flags
 
-from metrics import predictive_perplexity
-from trainer import load_train_holdout_subset
-from tree_utils import sample_dirichlet_pytree, tree_len
+from omninomial_belief_net.metrics import predictive_perplexity
+from omninomial_belief_net.trainer import load_train_holdout_subset
+from omninomial_belief_net.tree_utils import sample_dirichlet_tree, tree_len
 
 
 FLAGS = flags.FLAGS
 flags.DEFINE_string(
     "dataset",
-    str(Path(__file__).parent.parent.parent / "artifacts" / "01_classify"),
+    str(Path(__file__).parent.parent / "artifacts" / "01_classify"),
     "Path to the dataset directory.",
 )
 config_flags.DEFINE_config_file(
@@ -68,7 +68,7 @@ def main(_):
     _, key_w = random.split(rngs())
     S_posterior_samples = cfg.S_POSTERIOR_SAMPLES
     h_samples = jnp.ones((S_posterior_samples, m_train, 1))
-    w_samples = sample_dirichlet_pytree(key_w, betas, S_posterior_samples)
+    w_samples = sample_dirichlet_tree(key_w, betas, shape=(S_posterior_samples, 1))
 
     pp_train = predictive_perplexity(x_train_a, h_samples, w_samples)
     pp_holdout = predictive_perplexity(x_train_b, h_samples, w_samples)

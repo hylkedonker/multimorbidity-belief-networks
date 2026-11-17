@@ -26,15 +26,15 @@ import numpy as np
 import pandas as pd
 from stepmix.stepmix import StepMix
 
-from trainer import load_train_holdout_subset
-from tree_utils import sum_leaves
-from utils import pytree_to_dataframe
+from omninomial_belief_net.trainer import load_train_holdout_subset
+from omninomial_belief_net.tree_utils import sum_leaves
+from omninomial_belief_net.utils import pytree_to_dataframe
 
 
 FLAGS = flags.FLAGS
 flags.DEFINE_string(
     "dataset",
-    str(Path(__file__).parent.parent.parent / "artifacts" / "01_classify"),
+    str(Path(__file__).parent.parent / "artifacts" / "01_classify"),
     "Path to the dataset directory.",
 )
 config_flags.DEFINE_config_file(

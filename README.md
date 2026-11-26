@@ -20,7 +20,7 @@ To obtain the results presented in the manuscript, execute the following files i
 8.  **`analysis/08_uniform.py`**: Train the full amortized `CapLayer` belief network with a uniform emission prior.
 9.  **`analysis/09_figures.py`**: Generate the ablation perplexity curves and summary table.
 10. **`analysis/10_dial.py`**: Sweep cohort size $m$ and prior pseudo-count $\eta_0$ to evaluate the prior as a continuous dial.
-11. **`analysis/11_dial_figures.py`**: Render the $4 \times 4$ prior-dial marginal sparkbar matrix figure.
+11. **`analysis/11_dial_figures.py`**: Render the $3 \times 4$ prior-dial marginal sparkbar matrix ($\eta_0 \in \{2, 16, 128\}$).
 12. **`analysis/12_task.py`**: Train the full amortized `CapLayer` belief network on the complete cohort and save checkpoints.
 13. **`analysis/13_sensitivity_analysis.ipynb`**: Evaluate cluster stability and replicability across random seeds.
 14. **`analysis/14_annotate.ipynb`**: Interpret and visualize the resulting multimorbidity phenotypes and demographic associations.

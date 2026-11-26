@@ -5,13 +5,10 @@
 #
 #   sbatch dial_job.sh <tag>
 #
-# Task id maps onto 4 cohort sizes × 4 pseudo-counts × 64 seeds (1024 tasks).
+# Task id maps onto 4 cohort sizes × 3 pseudo-counts × 64 seeds (768 tasks).
 # Seed is the fast index, so tasks 0-63 are the 64 restarts of the first cell.
-#
-# Some controllers cap an array at 1001 tasks. Submit the sweep in two waves:
-#
-#   sbatch --array=0-511%6 dial_job.sh <tag>
-#   TASK_OFFSET=512 sbatch --array=0-511%6 dial_job.sh <tag>
+# The manuscript grid is η_0 ∈ {128, 16, 2}. The η_0 = 2 row is tasks 0-255.
+# Submit the η_0 ∈ {16, 128} rows with `sbatch --array=256-767%6`.
 #
 # Dataset (not in git), bind-mounted at `/data`:
 #   ${PROJECT_ROOT}/jobs/input/train.parquet
@@ -27,7 +24,7 @@
 #SBATCH --time=12:00:00
 #SBATCH --nodes=1
 #SBATCH --qos=regular
-#SBATCH --array=0-1023%6
+#SBATCH --array=0-767%6
 
 set -euo pipefail
 
@@ -44,7 +41,7 @@ if [ -z "${tag}" ]; then
 fi
 
 sizes=(16 128 2048 32146)
-pseudo_counts=(0.125 2 256 32768)
+pseudo_counts=(2 16 128)
 num_sizes="${#sizes[@]}"
 num_etas="${#pseudo_counts[@]}"
 num_cells=$((num_sizes * num_etas))

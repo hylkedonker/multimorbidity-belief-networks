@@ -9,7 +9,7 @@ to `--output`, along with `seed` and the training-set evidence lower bound
 `log p(x) - elbo = KL(q || p(z | x))`.
 
 Example:
-    python3 10_dial.py --config.M_SAMPLES=2048 --pseudo_counts=256 --seed=0 --output=artifacts/10_dial/m2048_eta256/seed0/marginal.tsv
+    python3 10_dial.py --config.M_SAMPLES=2048 --pseudo_counts=16 --seed=0 --output=artifacts/10_dial/m2048_eta16/seed0/marginal.tsv
 """
 
 from pathlib import Path

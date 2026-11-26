@@ -2,7 +2,7 @@
 
 Reads `marginal.tsv` files from the 3x4 grid of cohort sizes
 `m ∈ {16, 128, 2048, 32146}` and prior pseudo-counts
-`η_0 ∈ {2, 256, 32768}`, pools posterior draws across the `n_best`
+`η_0 ∈ {2, 16, 128}`, pools posterior draws across the `n_best`
 highest training-set ELBO runs in each cell, and renders a compact 3x4
 small-multiple sparkbar matrix (`dial_marginal_grid.{pdf,svg,eps,png}`).
 
@@ -20,18 +20,19 @@ import pandas as pd
 
 
 DIAL_SIZES = (16, 128, 2048, 32146)
-# Plotted top-to-bottom from strongest prior (32,768) to weakly informative (2)
-# so the vertical axis increases upward like a standard Cartesian plot. Smaller
-# pseudo-counts (e.g. η_0 < 2) push individual-disease concentrations far below 1
-# into boundary-concentrated U-shaped Beta priors.
-DIAL_PSEUDO_COUNTS = (32768.0, 256.0, 2.0)
+# Plotted top-to-bottom from the stronger prior (128) to the weakly informative
+# prior (2), so the vertical axis increases upward. These strengths match the
+# smaller cohort sizes (`m = 16` and `m = 128`). Smaller pseudo-counts
+# (e.g. η_0 < 2) push individual-disease concentrations far below 1 into
+# boundary-concentrated U-shaped Beta priors.
+DIAL_PSEUDO_COUNTS = (128.0, 16.0, 2.0)
 
 CLUSTERS = (
     ("Minimal chronic diseases", "Min."),
     ("Cardiovascular and metabolic diseases", "CKM"),
     ("Mental health problems", "MH/GI"),
     ("Degenerative diseases", "Degen."),
-    ("Pulmonary diseases", "Pulm."),
+    ("Pulmonary diseases", "Cardioresp."),
     ("Cancer diseases", "Cancer"),
 )
 
@@ -138,24 +139,39 @@ def pool_best_runs(df: pd.DataFrame, n_best: int = 10) -> pd.DataFrame:
     )
 
 
-def plot_sparkbar_matrix(df: pd.DataFrame, output_path: Path) -> None:
-    r"""Render the 3x4 sparkbar matrix of 6-cluster marginal disease profiles.
+def plot_sparkbar_matrix(
+    df: pd.DataFrame,
+    output_path: Path,
+    *,
+    pseudo_counts: tuple[float, ...] | None = None,
+    sizes: tuple[int, ...] | None = None,
+    figsize: tuple[float, float] = (6.8, 5.8),
+) -> None:
+    r"""Render the sparkbar matrix of 6-cluster marginal disease profiles.
 
-    Sized at `figsize=(6.8, 5.8)` so that when included at `\linewidth` (`6.0` in
-    in PMLR format), typography renders at `8`–`10` pt to match the manuscript.
+    The default size, `figsize=(6.8, 5.8)`, is meant to be included at
+    `\linewidth` (`6.0` in in PMLR format) so typography renders at `8`–`10` pt.
 
     Args:
         df: Summary DataFrame with columns `patients`, `pseudo_counts`,
             `cluster`, `category`, `mean`, `lower`, `upper`.
         output_path: Destination stem (writes `.png`, `.pdf`, `.svg`, and `.eps`).
+        pseudo_counts: Prior rows from top to bottom. Defaults to
+            `DIAL_PSEUDO_COUNTS`.
+        sizes: Cohort columns from left to right. Defaults to `DIAL_SIZES`.
+        figsize: Figure size in inches.
     """
-    n_rows = len(DIAL_PSEUDO_COUNTS)
-    n_cols = len(DIAL_SIZES)
+    if pseudo_counts is None:
+        pseudo_counts = DIAL_PSEUDO_COUNTS
+    if sizes is None:
+        sizes = DIAL_SIZES
+    n_rows = len(pseudo_counts)
+    n_cols = len(sizes)
     n_clusters = len(CLUSTERS)
     n_cats = len(CATEGORIES)
     y_pos = np.arange(n_cats)
 
-    fig = plt.figure(figsize=(6.8, 5.8))
+    fig = plt.figure(figsize=figsize)
     outer = gridspec.GridSpec(
         n_rows,
         n_cols,
@@ -168,8 +184,8 @@ def plot_sparkbar_matrix(df: pd.DataFrame, output_path: Path) -> None:
         bottom=0.09,
     )
 
-    for r, eta_0 in enumerate(DIAL_PSEUDO_COUNTS):
-        for c, m_size in enumerate(DIAL_SIZES):
+    for r, eta_0 in enumerate(pseudo_counts):
+        for c, m_size in enumerate(sizes):
             cell_df = df[
                 (df["patients"].astype(int) == m_size)
                 & (np.isclose(df["pseudo_counts"].astype(float), eta_0))

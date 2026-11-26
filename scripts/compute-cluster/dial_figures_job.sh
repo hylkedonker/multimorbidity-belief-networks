@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Draw the 4x4 prior-dial figure after the `10_dial.py` restarts exist.
+# Draw the 3x4 prior-dial figure after the `10_dial.py` restarts exist.
 #
 # Separate from the GPU array. Usage (on Vaxtron):
 #
